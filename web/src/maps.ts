@@ -836,6 +836,7 @@ export function islandsMap(o: { isl: IslandSummary[]; storms: MapStorm[]; times:
   const here = main ? posAt(mainPath, t) : null;
   const hereCat = main ? pointAt(mainPath, t) : undefined;
   const head = main ? `${stormName(main)} ${Math.abs(t - Date.now() / 1000) < H ? 'now' : when(t)}` : '';
+  const galeNow = main ? galeAt(main.track, t) : null;
   // The storm's own label goes first so nothing else takes its spot; it is drawn last, on top.
   let headAt: [number, number, Anchor] | null = null;
   let subAt: [number, number, Anchor] | null = null;
@@ -916,13 +917,16 @@ export function islandsMap(o: { isl: IslandSummary[]; storms: MapStorm[]; times:
     if (p && q) {
       const xy = f.P(p.lat, p.lon);
       // Gale-force winds around the centre at the slider's hour, so scrubbing shows the storm grow and shrink.
-      const gk = galeAt(main.track, t);
+      const gk = galeNow;
       if (gk) {
         const gr = f.px(gk);
         g.append(s('circle', { cx: xy[0], cy: xy[1], r: gr, class: 'gale now' }));
-        const lab = `gale-force winds out to ${Math.round(gk)} km${main.galeSource && main.galeSource !== main.agency ? ` (${main.galeSource})` : ''}`;
-        const c = placer.place([[xy[0], xy[1] - gr - 5, 'middle'], [xy[0], xy[1] + gr + 12, 'middle']], lab, 8.5, 400);
-        if (c) g.append(txt(c[0], c[1], lab, 8.5, 't-ink2', c[2], 400));
+        // Written along the top of the ring, as maps label a radius: it needs no free spot, so island and
+        // track labels can't crowd it out. Clockwise from the left, so it reads upright.
+        const id = `gale-arc-${Math.round(t)}`;
+        g.append(s('path', { id, d: `M${xy[0] - gr - 3},${xy[1]} A${gr + 3},${gr + 3} 0 0 1 ${xy[0] + gr + 3},${xy[1]}`, fill: 'none' }));
+        const src = main.galeSource && main.galeSource !== main.agency ? ` (${main.galeSource})` : '';
+        g.append(s('text', { 'font-size': 8.5, class: 't-ink2 mhalo' }, s('textPath', { href: `#${id}`, startOffset: '50%', 'text-anchor': 'middle' }, `gale-force winds out to ${Math.round(gk)} km${src}`)));
       }
       if (f.inside(xy, 4)) {
         g.append(s('circle', { cx: xy[0], cy: xy[1], r: 8, class: `ln-cat ${ptClass(q)} now-ring` }));
