@@ -355,6 +355,10 @@ svg text { font-family: inherit; }
 .cone-path { fill-opacity: 0.06; }
 .gale { fill: none; stroke: var(--cat-cs); stroke-width: 0.75; stroke-dasharray: 3 3; }
 .gale.now { stroke-width: 1; stroke-dasharray: none; stroke-opacity: 0.8; fill: var(--cat-cs); fill-opacity: 0.06; }
+/* Live satellite tracker: unofficial, so dotted and neutral, apart from the category-coloured track. */
+.sat-trail { fill: none; stroke: var(--ink2); stroke-width: 1.25; stroke-dasharray: 1.5 3; stroke-linecap: round; }
+.sat-dot { fill: var(--ink2); }
+.sat-fix { fill: var(--bg); stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 2 1.5; }
 .now-ring { stroke-width: 1; stroke-opacity: 0.6; }
 .pdot { fill: var(--sea); stroke: var(--c); }
 .diamond { fill: var(--sea); stroke: var(--fc); stroke-width: 1.25; }

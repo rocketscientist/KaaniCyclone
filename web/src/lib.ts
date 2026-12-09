@@ -313,7 +313,7 @@ export interface MapStorm {
   /** IMD's storm-surge warning from its latest bulletin, quoted. */
   surge?: { minM: number | null; maxM: number | null; where: string | null; sentence: string; issuedAt: number | null } | null;
   /** CIMSS satellite estimates (1-minute wind), unofficial: never the category. */
-  satellite?: { source: 'CIMSS ADT'; windAvgMin: number; points: { t: number; windKmh: number | null; mslp: number | null }[] } | null;
+  satellite?: { source: 'CIMSS ADT'; windAvgMin: number; points: { t: number; windKmh: number | null; mslp: number | null; lat: number; lon: number }[] } | null;
   /** IMD's own stages and forecast peak, on its scale, when JTWC's newer warning leads the map. */
   imd?: {
     advisory: { number: string; baseTime: number };

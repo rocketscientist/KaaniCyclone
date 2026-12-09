@@ -243,8 +243,8 @@ export function stormsForMap(db: DB, now = nowS()) {
         })()
       : null;
     const adt = db
-      .prepare(`SELECT run_time t, vmax_kt kt, mslp_hpa mslp FROM model_tracks WHERE storm_id = ? AND model = 'ADT' AND run_time > ? ORDER BY run_time`)
-      .all(s.id, now - 3 * 86400) as { t: number; kt: number | null; mslp: number | null }[];
+      .prepare(`SELECT run_time t, vmax_kt kt, mslp_hpa mslp, lat, lon FROM model_tracks WHERE storm_id = ? AND model = 'ADT' AND run_time > ? ORDER BY run_time`)
+      .all(s.id, now - 3 * 86400) as { t: number; kt: number | null; mslp: number | null; lat: number; lon: number }[];
     // Storm surge as IMD's latest national bulletin on this storm states it; null if that bulletin gives none.
     const latestBulletin = db.prepare('SELECT parsed, issued_at FROM imd_bulletins WHERE storm_id = ? ORDER BY issued_at DESC LIMIT 1').get(s.id) as
       | { parsed: string; issued_at: number | null }
@@ -276,7 +276,7 @@ export function stormsForMap(db: DB, now = nowS()) {
       scale: latest ? categoryScale(agency) : [],
       outlook: alert && statements.length ? { source: 'MMS' as const, issuedAt: alert.sent, url: alert.url, statements } : null,
       // CIMSS satellite estimates between official updates: not official, never used for the category.
-      satellite: adt.length ? { source: 'CIMSS ADT' as const, windAvgMin: 1, points: adt.map((a) => ({ t: a.t, windKmh: kmh(a.kt), mslp: a.mslp })) } : null,
+      satellite: adt.length ? { source: 'CIMSS ADT' as const, windAvgMin: 1, points: adt.map((a) => ({ t: a.t, windKmh: kmh(a.kt), mslp: a.mslp, lat: a.lat, lon: a.lon })) } : null,
       // JTWC's latest warning (1-minute winds, US categories) and its forecaster's reasoning; null parts were not given.
       jtwc: jt
         ? {

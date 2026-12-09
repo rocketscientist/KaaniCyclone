@@ -644,6 +644,7 @@ export function stormPathMap(storms: MapStorm[], isl: IslandSummary[], width: nu
   const nowSub = [catName(nowPt), movingText(main)].filter(Boolean).join(' · ');
   const ns = nc ? placer.place([[nc[0], nc[1] + 12, nc[2]], [nc[0], nc[1] - 13, nc[2]]], nowSub, 9, 400) : null;
   if (ns) g.append(txt(ns[0], ns[1], nowSub, 9, 't-ink2', ns[2], 400));
+  satelliteTrail(g, f, placer, main, big);
   const size = big ? 9 : 8.5;
   // Speed changes along the forecast: "+3 km/h" on the line, when and how fast on hover. Observed
   // fixes are left out: a re-analysed fix can move a past position by 100 km and fake a jump.
@@ -966,10 +967,37 @@ export function islandsMap(o: { isl: IslandSummary[]; storms: MapStorm[]; times:
       }
     }
   }
+  if (main && Math.abs(t - Date.now() / 1000) < H) satelliteTrail(g, f, placer, main, big);
   farStorms(g, f, placer, storms, isl, main);
 
   for (const c of callouts) g.append(c.node);
   return svg;
+}
+
+/**
+ * The live tracker: CIMSS satellite fixes newer than the official position, as a dotted trail from it to
+ * the newest fix (every 30 minutes, between IMD's 3-hourly bulletins). Unofficial, so drawn apart from the
+ * track and labelled as such; its wind is a number only and never sets a category or a speed.
+ */
+function satelliteTrail(g: SVGGElement, f: Frame, placer: Placer, st: MapStorm, big: boolean): void {
+  const from = st.track[0];
+  const nowS = Date.now() / 1000;
+  const fixes = (st.satellite?.points ?? []).filter((p) => from && p.t > from.t && p.t <= nowS && nowS - p.t < 6 * H);
+  const last = fixes[fixes.length - 1];
+  if (!from || !last) return;
+  const pts = [from, ...fixes].map((p) => f.P(p.lat, p.lon));
+  g.append(s('polyline', { points: pts.map(([x, y]) => `${x},${y}`).join(' '), class: 'sat-trail' }));
+  for (const [x, y] of pts.slice(1, -1)) g.append(s('circle', { cx: x, cy: y, r: 1.5, class: 'sat-dot' }));
+  const [x, y] = at(pts, pts.length - 1);
+  if (!f.inside([x, y], 4)) return;
+  g.append(s('circle', { cx: x, cy: y, r: 4, class: 'sat-fix' }, s('title', {}, `CIMSS satellite estimate at ${hhmm(last.t)}: centre ${last.lat.toFixed(1)}°, ${last.lon.toFixed(1)}°E${last.windKmh ? `, ${last.windKmh} km/h (1-minute wind)` : ''}. Unofficial.`)));
+  const lab = `Satellite ${hhmm(last.t)}${last.windKmh ? ` · ${last.windKmh} km/h` : ''}`;
+  const sub = big ? 'CIMSS estimate, unofficial' : 'unofficial';
+  const c = placer.place([[x, y - 9, 'middle'], [x + 8, y + 3, 'start'], [x - 8, y + 3, 'end'], [x, y + 16, 'middle']], lab, 9, 600);
+  if (!c) return;
+  g.append(txt(c[0], c[1], lab, 9, 't-ink', c[2], 600));
+  const c2 = placer.place([[c[0], c[1] + 11, c[2]], [c[0], c[1] - 11, c[2]]], sub, 8.5, 400);
+  if (c2) g.append(txt(c2[0], c2[1], sub, 8.5, 't-ink3', c2[2], 400));
 }
 
 function closestApproach(st: MapStorm, path: Pt[], isl: IslandSummary[]): { t: number; p: LL; km: number; island: IslandSummary; galeKm: number | null } | null {

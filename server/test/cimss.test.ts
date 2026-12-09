@@ -59,8 +59,9 @@ test('ADT sync: each list goes to the tracked storm it is near, by position (ADT
     source: 'CIMSS ADT',
     windAvgMin: 1,
     points: [
-      { t: Date.UTC(2026, 11, 9, 16) / 1000, windKmh: 91, mslp: 1002.2 },
-      { t: Date.UTC(2026, 11, 9, 16, 30) / 1000, windKmh: 94, mslp: 1001 },
+      // With the centre's position: the map's live tracker shows where the satellite put it.
+      { t: Date.UTC(2026, 11, 9, 16) / 1000, windKmh: 91, mslp: 1002.2, lat: 1.27, lon: 77.7 },
+      { t: Date.UTC(2026, 11, 9, 16, 30) / 1000, windKmh: 94, mslp: 1001, lat: 1.25, lon: 77.65 },
     ],
   });
 });

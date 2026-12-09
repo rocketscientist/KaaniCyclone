@@ -137,10 +137,12 @@ export const JOBS: Job[] = [
   // Regional text each pass; island forecasts only when the 'mms' job has seen a run not yet held.
   { name: 'mms-forecast', everyMin: 30, run: (db) => syncMmsForecasts(db) },
   { name: 'jtwc', everyMin: 10, stormEveryMin: 5, run: async (db) => (await syncJtwc(db)).newAdvisories },
-  // IMD updates its track page every 3–6 hours.
-  { name: 'imd', everyMin: 30, run: (db) => syncImd(db) },
-  // Satellite estimates every 30 minutes, between the agencies' 3–6 hourly updates.
-  { name: 'cimss-adt', everyMin: 30, run: (db) => syncAdt(db) },
+  // IMD issues a bulletin every 3 hours in a storm; checked every 5 minutes then, so the newest one is
+  // shown within minutes of being posted (only new PDFs are downloaded).
+  { name: 'imd', everyMin: 30, stormEveryMin: 5, run: (db) => syncImd(db) },
+  // Satellite estimates every 30 minutes, between the agencies' 3–6 hourly updates: the map's live
+  // tracker, so checked every 5 minutes in a storm.
+  { name: 'cimss-adt', everyMin: 30, stormEveryMin: 5, run: (db) => syncAdt(db) },
   { name: 'metar', everyMin: 10, stormEveryMin: 5, run: withStations((db) => syncMetar(db)) },
   { name: 'tide-gauges', everyMin: 10, stormEveryMin: 5, run: withStations((db) => syncTideGauges(db)) },
   { name: 'models', everyMin: 30, run: async (db) => (await syncAll(db, 'atmos')).filter((r) => r.newRun).length },
