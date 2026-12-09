@@ -416,7 +416,6 @@ svg text { font-family: inherit; }
 .cyclone .jtwc p { margin: 6px 0; }
 .mpeak { white-space: nowrap; }
 .mpeak .lad-chip { display: inline-block; width: 9px; height: 9px; margin-right: 4px; vertical-align: baseline; }
-.lad-us { color: var(--ink3); font-weight: 400; }
 .f-grey { fill: var(--grey); }
 
 /* ---- rain (chart.ts) ---- */
