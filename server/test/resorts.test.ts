@@ -112,3 +112,26 @@ test('the island chart’s day view starts at midnight the day before, Maldives 
   assert.ok(v);
   assert.equal(v.times[0], Date.UTC(2026, 11, 8, 19) / 1000, 'Wed 9 Dec 00:00 MVT');
 });
+
+test('measured rain comes only from an MMS gauge within 15 km; a farther one is not this island’s rain', () => {
+  const db = openMemoryDb();
+  loadIslands(db);
+  const now = Date.UTC(2026, 11, 9, 21, 30) / 1000;
+  const hour = Math.floor(now / 3600) * 3600;
+  const gauge = (id: string, name: string, lat: number, lon: number, mm: number) => {
+    db.prepare(`INSERT INTO stations (source, station, name, lat, lon) VALUES ('mms', ?, ?, ?, ?)`).run(id, name, lat, lon);
+    db.prepare(`INSERT INTO observations (source, station, obs_time, variable, value, fetched_at) VALUES ('mms', ?, ?, 'rain_1h', ?, ?)`).run(id, hour, mm, now);
+  };
+  // K. Dhiffushi, about 35 km from Malé: showers there say little about Malé.
+  gauge('k-dhiffushi', 'K. Dhiffushi', 4.4419, 73.7136, 0.6);
+  const far = islandView(db, 'male', now);
+  assert.ok(far);
+  assert.equal(far.rain.past.gauge, null);
+  assert.equal(far.rain.past.measuredHours, 0);
+  gauge('hulhumale', 'Hulhumalé', 4.215, 73.54, 9);
+  const near = islandView(db, 'male', now);
+  assert.ok(near);
+  assert.equal(near.rain.past.gauge?.name, 'Hulhumalé');
+  assert.ok((near.rain.past.gauge?.km ?? 99) <= 15);
+  assert.equal(near.rain.past.measuredHours, 1);
+});

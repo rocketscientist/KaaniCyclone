@@ -339,7 +339,9 @@ function rainLine(d: IslandData): HTMLElement | null {
       : 'Long steady rain, drains fill';
   const p = d.rain.past;
   // 50 mm in 3 days: the owner's cut-off for "already wet", not an MMS number.
-  const wet = p.mm72 >= 50 ? `; ground already wet: ${Math.round(p.mm72)} mm since ${dayShort(p.since)}` : '';
+  // Where the number comes from: a gauge farther than 15 km is not used, so then it is the models'.
+  const src = p.gauge ? `MMS gauge at ${p.gauge.name}${p.gauge.km >= 1 ? `, ${p.gauge.km} km away` : ''}` : 'models’ estimate, no MMS gauge within 15 km';
+  const wet = p.mm72 >= 50 ? `; ground already wet: ${Math.round(p.mm72)} mm since ${dayShort(p.since)} (${src})` : '';
   return el('p', { class: 'rain-prep' }, `${what}${wet}.`);
 }
 

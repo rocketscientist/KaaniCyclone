@@ -438,11 +438,11 @@ export function islandView(db: DB, island: string | Island, now = nowS(), span?:
 
   // Observations: nearest airport within 60 km, nearest tide gauge within 60 km.
   const stations = db.prepare(`SELECT source, station, name, lat, lon FROM stations`).all() as { source: string; station: string; name: string | null; lat: number; lon: number }[];
-  const nearest = (src: string) =>
+  const nearest = (src: string, maxKm = 60) =>
     stations
       .filter((s) => s.source === src)
       .map((s) => ({ ...s, km: distanceKm(isl, s) }))
-      .filter((s) => s.km <= 60)
+      .filter((s) => s.km <= maxKm)
       .sort((a, b) => a.km - b.km)[0];
   const airport = nearest('metar');
   const gauge = nearest('ioc');
@@ -451,8 +451,10 @@ export function islandView(db: DB, island: string | Island, now = nowS(), span?:
   const measured = airport
     ? { station: airport.station, name: airport.name, km: Math.round(airport.km), wind: obs('metar', airport.station, 'wind'), gust: obs('metar', airport.station, 'gust'), mslp: obs('metar', airport.station, 'mslp') }
     : null;
-  // Rain already fallen: the nearest MMS rain gauge's hours where it has them, the blend otherwise.
-  const rainGauge = nearest('mms');
+  // Rain already fallen: the nearest MMS rain gauge's hours where it has them, the blend otherwise. Island
+  // showers are local (9 mm at Hulhulé, 0.6 mm at Dhiffushi 35 km away, the same evening), so only a
+  // gauge within 15 km stands for the island.
+  const rainGauge = nearest('mms', 15);
   const here = isl.kind === 'airport' ? airportReport(db, airport, rainGauge) : null;
   const nowH = Math.floor(now / H) * H;
   const measuredRain = new Map<number, number>(
