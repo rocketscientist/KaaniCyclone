@@ -197,30 +197,42 @@ function islandRow(r: IslandSummary, label: string | null, current?: string): HT
   );
 }
 
-function searchBox(onInput: (q: string) => void): HTMLElement {
-  const input = el('input', { id: 'isl-search', type: 'search', placeholder: 'Island or atoll', class: 'search' });
+function searchBox(onInput: (q: string) => void, label = 'Find an island', placeholder = 'Island or atoll'): HTMLElement {
+  const input = el('input', { id: 'isl-search', type: 'search', placeholder, class: 'search' });
   input.addEventListener('input', () => onInput(input.value.trim().toLowerCase()));
-  return el('div', { class: 'find' }, el('label', { for: 'isl-search' }, 'Find an island'), input);
+  return el('div', { class: 'find' }, el('label', { for: 'isl-search' }, label), input);
 }
 
-/** Search, My places, and all islands worst first (12 until "Show all"). */
-function islandLists(h: Home, current?: string): HTMLElement[] {
+/** What the desktop sidebar lists: islands, or resorts and airports on that tab. */
+interface SideList {
+  rows: IslandSummary[];
+  title: string;
+  find: string;
+  placeholder: string;
+  noun: string;
+  label: (r: IslandSummary) => string | null;
+}
+
+/** Search, My places, and the list worst first (12 until "Show all"). */
+function islandLists(h: Home, current?: string, side?: SideList): HTMLElement[] {
+  const all = side?.rows ?? h.isl;
+  const label = side?.label ?? ((r: IslandSummary) => h.mine.get(r.id) ?? null);
   const list = el('div', { class: 'list' });
   const fill = (q = '') => {
-    const rows = q ? h.isl.filter((r) => r.name.toLowerCase().includes(q) || r.atoll.toLowerCase().includes(q)).slice(0, 60) : worstFirst(h.isl).slice(0, prefs.showAll ? undefined : 12);
-    list.replaceChildren(...(rows.length ? rows.map((r) => islandRow(r, h.mine.get(r.id) ?? null, current)) : [el('p', { class: 'empty' }, 'No island or atoll by that name.')]));
+    const rows = q ? all.filter((r) => r.name.toLowerCase().includes(q) || r.atoll.toLowerCase().includes(q)).slice(0, 60) : worstFirst(all).slice(0, prefs.showAll ? undefined : 12);
+    list.replaceChildren(...(rows.length ? rows.map((r) => islandRow(r, label(r), current)) : [el('p', { class: 'empty' }, `No ${side?.noun ?? 'island'} or atoll by that name.`)]));
   };
   fill();
-  const more = el('button', { class: 'link big' }, prefs.showAll ? 'Show fewer' : `Show all ${h.isl.length} islands`);
+  const more = el('button', { class: 'link big' }, prefs.showAll ? 'Show fewer' : `Show all ${all.length} ${side?.noun ?? 'island'}s`);
   more.addEventListener('click', () => {
     prefs.showAll = !prefs.showAll;
     void show();
   });
   const mine = [...h.mine.keys()].map((id) => h.isl.find((r) => r.id === id)).filter((r): r is IslandSummary => !!r);
   return [
-    searchBox(fill),
+    side ? searchBox(fill, side.find, side.placeholder) : searchBox(fill),
     mine.length ? el('section', { class: 'side-sec' }, el('h2', {}, 'My places'), el('div', { class: 'list' }, ...mine.map((r) => islandRow(r, h.mine.get(r.id) ?? null, current)))) : null,
-    el('section', { class: 'side-sec' }, el('h2', {}, 'All islands, worst first'), list, more),
+    el('section', { class: 'side-sec' }, el('h2', {}, side?.title ?? 'All islands, worst first'), list, more),
   ].filter((x): x is HTMLElement => !!x);
 }
 
@@ -982,7 +994,7 @@ function matrixSection(h: Pick<Home, 'o' | 'isl' | 'mine'>, phone: boolean, word
   );
 }
 
-function whereSection(h: Home, phone: boolean): HTMLElement {
+function whereSection(h: Home, phone: boolean, resorts = false): HTMLElement {
   const st = mainStorm(h.storms);
   const times = h.o.overview.times;
   const nowI = Math.max(0, times.findIndex((t) => t >= h.o.overview.generatedAt - H / 2));
@@ -1046,10 +1058,16 @@ function whereSection(h: Home, phone: boolean): HTMLElement {
     st ? pathHolder : null,
     st ? pathCredit : null,
     st ? stormPathLegend(h.storms) : null,
-    el('h3', {}, 'Islands'),
+    el('h3', {}, resorts ? 'Resorts & airports' : 'Islands'),
     islHolder,
     islCredit,
-    el('p', { class: 'sub' }, 'Dots and atolls show our impact level at the chosen hour; unaffected islands have no dot. Each label gives the worst window and the hours until it starts; ↑ got worse and ↓ improved since the previous forecast. Ringed dots are your places. Select an island to open it.'),
+    el(
+      'p',
+      { class: 'sub' },
+      resorts
+        ? 'Dots and atolls show our impact level at the chosen hour for each resort and airport; unaffected ones have no dot. Each label gives the worst window and the hours until it starts; ↑ got worse and ↓ improved since the previous forecast. Select one to open it.'
+        : 'Dots and atolls show our impact level at the chosen hour; unaffected islands have no dot. Each label gives the worst window and the hours until it starts; ↑ got worse and ↓ improved since the previous forecast. Ringed dots are your places. Select an island to open it.',
+    ),
     el('div', { class: 'slider' }, label, slider, el('span', { class: 'sub' }, when(times[endI]!))),
   );
 }
@@ -1071,7 +1089,23 @@ const RESORT_WORDS = {
 };
 
 /** The chart with a resorts/airports filter, then every one listed by atoll. */
-function resortSections(r: OverviewData<ResortSummary>, phone: boolean): HTMLElement[] {
+/** The sidebar on the resorts tab: resorts and airports worst first. */
+function resortSide(r: OverviewData<ResortSummary>): SideList {
+  const kinds = new Map(r.overview.islands.map((x) => [x.id, x]));
+  return {
+    rows: r.overview.islands,
+    title: 'Resorts & airports, worst first',
+    find: 'Find a resort or airport',
+    placeholder: 'Resort, airport or atoll',
+    noun: 'resort or airport',
+    label: (x) => {
+      const k = kinds.get(x.id);
+      return k ? kindLabel(k) : null;
+    },
+  };
+}
+
+function resortSections(r: OverviewData<ResortSummary>, phone: boolean, h: Home): HTMLElement[] {
   const all = r.overview.islands;
   const rows = prefs.kind === 'all' ? all : all.filter((x) => x.kind === prefs.kind);
   const seg = el('div', { class: 'segmented', role: 'group', 'aria-label': 'Resorts or airports' });
@@ -1091,6 +1125,8 @@ function resortSections(r: OverviewData<ResortSummary>, phone: boolean): HTMLEle
   const groups = [...atolls].sort((a, b) => north(b[1]) - north(a[1]));
   return [
     matrixSection({ o: r, isl: rows, mine: new Map() }, phone, RESORT_WORDS, seg),
+    // The same maps as the islands tab, with a dot and label per resort or airport (filtered as above).
+    whereSection({ ...h, o: r, isl: rows, mine: new Map() }, phone, true),
     el(
       'section',
       { class: 'all-sec', 'aria-label': 'By atoll' },
@@ -1181,7 +1217,7 @@ async function allScreen() {
 }
 
 async function resortsScreen() {
-  const r = await loadResorts();
+  const [h, r] = await Promise.all([loadHome(), loadResorts()]);
   version = r.version;
   document.title = 'Resorts & airports · Storm safety';
   const rows = r.overview.islands;
@@ -1194,7 +1230,7 @@ async function resortsScreen() {
       tabs('resorts'),
       el('div', { class: 'heading' }, el('p', { class: 'eyebrow' }, 'Resorts & airports'), el('h1', {}, allIslandsAnswer(rows, 'resort or airport'))),
       impactLegend(),
-      ...resortSections(r, true),
+      ...resortSections(r, true, h),
     ),
   );
 }
@@ -1243,7 +1279,7 @@ async function analysisScreen(id: string) {
 }
 
 // ------------------------------------------------------------------ desktop pages
-function deskPage(h: Home, current: string | undefined, main: (HTMLElement | null)[]) {
+function deskPage(h: Home, current: string | undefined, main: (HTMLElement | null)[], side?: SideList) {
   const st = mainStorm(h.storms);
   const t = newest(h.o.ages);
   const header = el(
@@ -1253,7 +1289,7 @@ function deskPage(h: Home, current: string | undefined, main: (HTMLElement | nul
     alertsRow(h.isl, h.o.mmsIssued),
   );
   root.replaceChildren(
-    el('div', { class: 'desk' }, staleBanner(h.o.ages), header, el('div', { class: 'desk-body' }, el('aside', { class: 'side', 'aria-label': 'Islands' }, ...islandLists(h, current)), el('main', { class: 'desk-main' }, ...main))),
+    el('div', { class: 'desk' }, staleBanner(h.o.ages), header, el('div', { class: 'desk-body' }, el('aside', { class: 'side', 'aria-label': side ? 'Resorts and airports' : 'Islands' }, ...islandLists(h, current, side)), el('main', { class: 'desk-main' }, ...main))),
   );
 }
 
@@ -1266,13 +1302,15 @@ async function deskAll() {
 async function deskResorts() {
   const [h, r] = await Promise.all([loadHome(), loadResorts()]);
   document.title = 'Resorts & airports · Storm safety';
-  deskPage(h, undefined, [tabs('resorts'), el('div', { class: 'heading' }, el('h1', {}, allIslandsAnswer(r.overview.islands, 'resort or airport'))), ...resortSections(r, false)]);
+  deskPage(h, undefined, [tabs('resorts'), el('div', { class: 'heading' }, el('h1', {}, allIslandsAnswer(r.overview.islands, 'resort or airport'))), ...resortSections(r, false, h)], resortSide(r));
 }
 
 async function deskIsland(id: string) {
   const [h, d, ds, sc] = await Promise.all([loadHome(), islandData(id, 'today'), islandData(id, 'storm'), api<{ scores: Score[] }>('/api/scores')]);
   version = d.version;
   document.title = `${d.island.name} · Storm safety`;
+  // A resort's or airport's page keeps the resorts sidebar it was opened from.
+  const side = isResort(d) ? resortSide(await loadResorts()) : undefined;
   deskPage(h, d.island.id, [
     el(
       'nav',
@@ -1291,7 +1329,7 @@ async function deskIsland(id: string) {
       el('p', { class: 'sub' }, 'From when the storm formed: its strength, distance and speed, rain totals, waves and model scores. Wind, rain and sea are in the graph above. This app shows what changed; it does not split a change into causes.'),
       chartBlock(ds, 'analysis', sc.scores),
     ),
-  ]);
+  ], side);
 }
 
 // ------------------------------------------------------------------ sign-in and live updates
