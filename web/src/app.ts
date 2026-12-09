@@ -566,10 +566,10 @@ function readout(d: IslandData, i: number): HTMLElement {
   );
 }
 
-/** "Today and the next 5 days" for the island graph. */
+/** "Yesterday, today and the next 5 days" for the island graph, which starts at midnight the day before. */
 function chartTitle(d: IslandData): string {
   const days = Math.round((d.times[d.times.length - 1]! - d.generatedAt) / 86400);
-  return `Today and the next ${days} days`;
+  return `Yesterday, today and the next ${days} days`;
 }
 
 function chartBlock(d: IslandData, layer: 'decision' | 'analysis', scores?: Score[], title?: string): HTMLElement {

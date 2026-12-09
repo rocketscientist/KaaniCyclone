@@ -102,3 +102,13 @@ test('resorts overview: one row per resort and airport, with kind, codes and for
   for (const k of ['id', 'name', 'atoll', 'lat', 'lon', 'levels', 'prevLevels', 'maxLevel', 'worst', 'range', 'hazards', 'mms', 'kind', 'forecastKm', 'iata', 'icao'])
     assert.ok(k in vrmm, `row has ${k}`);
 });
+
+test('the island chart’s day view starts at midnight the day before, Maldives time', () => {
+  const db = openMemoryDb();
+  loadIslands(db);
+  // Thu 10 Dec 02:30 in the Maldives (UTC+5).
+  const now = Date.UTC(2026, 11, 9, 21, 30) / 1000;
+  const v = islandView(db, 'male', now, 'today');
+  assert.ok(v);
+  assert.equal(v.times[0], Date.UTC(2026, 11, 8, 19) / 1000, 'Wed 9 Dec 00:00 MVT');
+});

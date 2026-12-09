@@ -318,9 +318,9 @@ function airportReport(db: DB, metar: NearStation | undefined, mms: NearStation 
   };
 }
 
-/** `since`: where the time axis starts (default a day back; the analysis asks for the storm's start). */
-/** Axis to the end of the model data, starting with span 'today' at Maldives midnight today, with 'storm'
- * when the storm coming closest formed (at most a week back); by default a day back, 4 days ahead. */
+/** Axis to the end of the model data, starting with span 'today' at Maldives midnight the day before (a
+ * full day of what happened), with 'storm' when the storm coming closest formed (at most a week back);
+ * by default a day back, 4 days ahead. */
 export function islandView(db: DB, island: string | Island, now = nowS(), span?: 'storm' | 'today') {
   const isl = typeof island === 'string' ? getIsland(db, island) : island;
   if (!isl) return null;
@@ -328,7 +328,7 @@ export function islandView(db: DB, island: string | Island, now = nowS(), span?:
   const mainStorm = [...storms].sort((a, b) => (a.closest?.km ?? 1e9) - (b.closest?.km ?? 1e9))[0];
   const days = Math.ceil(config.forecastHours / 24);
   const times =
-    span === 'today' ? axis(now, now, days) : span === 'storm' && mainStorm ? axis(now, Math.max(mainStorm.formed, now - 7 * 86400), days) : axis(now);
+    span === 'today' ? axis(now, now - 24 * H, days) : span === 'storm' && mainStorm ? axis(now, Math.max(mainStorm.formed, now - 7 * 86400), days) : axis(now);
   const tiers = trustTiers(db);
   const cache = new Map<string, Series[]>();
   const latestRun = (db.prepare(`SELECT MAX(run_time) m FROM runs WHERE source = 'open-meteo' AND complete = 1`).get() as { m: number | null }).m ?? now;

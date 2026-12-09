@@ -366,7 +366,7 @@ export class Chart {
     if (!this.o.allSources) {
       const hi: Pt[] = [];
       const lo: Pt[] = [];
-      for (let i = from; i <= this.i1; i++) {
+      for (let i = this.i0; i <= this.i1; i++) {
         const p10 = b.wind.p10[i];
         const p90 = b.wind.p90[i];
         if (p10 === null || p10 === undefined || p90 === null || p90 === undefined) continue;
@@ -383,12 +383,14 @@ export class Chart {
       d.models.forEach((m, k) => {
         const cls = m.tier.tier === 'demoted' ? 'grey' : `m${(k % 6) + 1}`;
         const dash = m.tier.tier === 'trusted' ? undefined : m.tier.tier === 'unproven' ? '5 3' : '0.5 3';
-        this.series(m.wind, Y, cls, m.tier.tier === 'demoted' ? 1.5 : 1.1, dash, 1, from);
+        this.series(m.wind, Y, cls, m.tier.tier === 'demoted' ? 1.5 : 1.1, dash, 1, this.i0);
       });
     }
-    this.series(b.gust.median, Y, 'fc', 1, undefined, 0.55, from);
+    // The lines run from the start of the chart, so the past hours show what the models gave beside
+    // what was measured; peaks, thresholds and chances are about what is coming, from now on.
+    this.series(b.gust.median, Y, 'fc', 1, undefined, 0.55, this.i0);
     if (d.measured) this.measured(d.measured.gust, Y, 'obs', 1, 0.45);
-    const wf = this.segs(b.wind.median, Y, from);
+    const wf = this.segs(b.wind.median, Y, this.i0);
     for (const p of wf) {
       this.gradientFill(p, y0 + h);
       this.line(p, 'fc', this.o.allSources ? 2.25 : 2);
@@ -487,12 +489,12 @@ export class Chart {
       lastLabel = Y(l.mm);
     }
     for (const v of [0, Math.round(top / 2)]) this.text(this.PW + 5, Y(v) + 3, String(v), 9.5, 'ink3', 'start', 400, false, false);
-    for (const p of this.segs(R.wet6h, Y, from)) {
+    for (const p of this.segs(R.wet6h, Y, this.i0)) {
       this.gradientFill(p, y0 + h, 0.2);
       this.line(p, 'fc', 2);
     }
     this.runs((k) => d.issues[k]!.rain6 ?? [], Y);
-    this.series(R.wet1h, Y, 'm2', 1.5, undefined, 1, from);
+    this.series(R.wet1h, Y, 'm2', 1.5, undefined, 1, this.i0);
     const p6 = argmaxFrom(R.wet6h, from);
     const p1 = argmaxFrom(R.wet1h, from);
     if (p6 >= 0 && (R.wet6h[p6] ?? 0) >= 1) this.text(this.X(p6), Y(R.wet6h[p6]!) - 5, `6 h: ${num(R.wet6h[p6])} mm`, 9.5, 'fc', 'middle', 650);
@@ -553,7 +555,7 @@ export class Chart {
     this.series(lvl, Y, 'tide', 1, undefined, 0.9);
     this.runs((k) => d.issues[k]!.sea, Y);
     const from = Math.floor(this.nowI);
-    for (const p of this.segs(total, Y, from)) {
+    for (const p of this.segs(total, Y, this.i0)) {
       this.gradientFill(p, y0 + h, 0.22);
       this.line(p, 'fc', 2);
     }
