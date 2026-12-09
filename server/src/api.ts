@@ -384,7 +384,8 @@ export function startServer(db: DB): { server: Server; close: () => void } {
           baseUri: ["'none'"],
           formAction: ["'self'"],
           frameAncestors: ["'none'"],
-          ...(config.secureCookies ? { upgradeInsecureRequests: [] } : {}),
+          // No upgrade-insecure-requests: opened by IP over http it rewrote the script's URL to https,
+          // which the app doesn't serve, and the page stayed on "Loading…". Cloudflare upgrades to https.
         },
       },
       // Friend links carry their token in the URL; never leak it to another site.

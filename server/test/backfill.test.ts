@@ -35,10 +35,11 @@ test('a failed backfill download is reported and fetched on the next pass', asyn
   });
   try {
     await assert.rejects(runBackfill(db, 0), /icon_global/);
-    const icon = () => (db.prepare(`SELECT COUNT(*) n FROM runs WHERE model = 'icon_global'`).get() as { n: number }).n;
-    const before = icon();
+    // Newest first, so the refused request was the run before the latest.
+    const held = () => !!db.prepare(`SELECT 1 FROM runs WHERE model = 'icon_global' AND run_time = ?`).get(last - 6 * H);
+    assert.equal(held(), false);
     await runBackfill(db, 0);
-    assert.equal(icon(), before + 1, 'the refused ICON run is fetched on the next pass');
+    assert.equal(held(), true, 'the refused ICON run is fetched on the next pass');
   } finally {
     fetchMock.mock.restore();
   }
@@ -127,6 +128,27 @@ test('a run the API does not hold is skipped, not reported as a failure every pa
     const r = await backfill(db, 'atmos', last - 6 * H);
     assert.deepEqual(r.filter((x) => x.error), []);
     assert.ok(r.some((x) => x.model === 'jma_gsm' && !x.newRun));
+  } finally {
+    fetchMock.mock.restore();
+  }
+});
+
+test('the API’s rate limit ends the pass at once; the next pass carries on', async () => {
+  const db = openMemoryDb();
+  db.prepare(`INSERT INTO locations (id, lat, lon, kind) VALUES ('point:male', 4.18, 73.51, 'point')`).run();
+  const last = hourOf(nowS()) - (hourOf(nowS()) % (6 * H));
+  let runRequests = 0;
+  const fetchMock = mock.method(globalThis, 'fetch', (input: URL) => {
+    const u = new URL(input);
+    if (u.hostname === 'aviationweather.gov') return Promise.resolve(Response.json([]));
+    if (u.hostname.includes('ioc-sealevel')) return Promise.resolve(Response.json([]));
+    if (u.pathname.endsWith('meta.json')) return Promise.resolve(Response.json({ last_run_initialisation_time: last, update_interval_seconds: 6 * H }));
+    runRequests++;
+    return Promise.resolve(Response.json({ error: true, reason: 'Minutely API request limit exceeded' }, { status: 429 }));
+  });
+  try {
+    await assert.rejects(runBackfill(db, 0), /rate limit/);
+    assert.equal(runRequests, 1, 'no more downloads once the API says to slow down');
   } finally {
     fetchMock.mock.restore();
   }

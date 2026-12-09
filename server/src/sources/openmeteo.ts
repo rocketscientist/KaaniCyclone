@@ -7,7 +7,7 @@ import type { DB } from '../db.ts';
 import { tx, markSource } from '../db.ts';
 import { ATMOS_VARS, MARINE_VARS, MODELS, WAVE_MODELS, config } from '../config.ts';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { fetchJson } from '../net.ts';
+import { FetchError, fetchJson } from '../net.ts';
 import { isoUtc, nowS, parseUtc } from '../time.ts';
 import { pack, toSeries } from '../series.ts';
 
@@ -195,6 +195,8 @@ export interface SyncResult {
   rows: number;
   runTime?: number;
   error?: string;
+  /** The API refused for its per-minute limit: asking again in this pass only gets more refusals. */
+  rateLimited?: boolean;
 }
 
 /** Check every model; download those with a new run. Failures are per-model and don't stop the rest. */
@@ -243,13 +245,19 @@ export async function backfill(db: DB, kind: 'atmos', sinceS: number, o: Backfil
           const r = await syncModel(db, kind, m, rt, locFilter, o.paceMs);
           out.push({ model: m.id, ...r });
         } catch (e) {
+          if (e instanceof FetchError && e.status === 429) {
+            out.push({ model: m.id, newRun: false, rows: 0, runTime: rt, error: e.message, rateLimited: true });
+            return out;
+          }
           // Some runs are missing from Open-Meteo's archive for good; asking again won't help.
           const gone = /model run is not available/.test((e as Error).message);
           out.push({ model: m.id, newRun: false, rows: 0, runTime: rt, ...(gone ? {} : { error: (e as Error).message }) });
         }
       }
     } catch (e) {
-      out.push({ model: m.id, newRun: false, rows: 0, error: (e as Error).message });
+      const rateLimited = e instanceof FetchError && e.status === 429;
+      out.push({ model: m.id, newRun: false, rows: 0, error: (e as Error).message, ...(rateLimited ? { rateLimited } : {}) });
+      if (rateLimited) return out;
     }
   }
   return out;
@@ -291,7 +299,9 @@ export async function backfillMarine(db: DB, sinceS: number, paceMs = 0): Promis
       if (rows.length) storeRun(db, 'open-meteo-marine-backfill', m.id, runTime, start, rows);
       out.push({ model: m.id, newRun: rows.length > 0, rows: rows.length, runTime });
     } catch (e) {
-      out.push({ model: m.id, newRun: false, rows: 0, error: (e as Error).message });
+      const rateLimited = e instanceof FetchError && e.status === 429;
+      out.push({ model: m.id, newRun: false, rows: 0, error: (e as Error).message, ...(rateLimited ? { rateLimited } : {}) });
+      if (rateLimited) return out;
     }
   }
   return out;

@@ -6,7 +6,7 @@ import { bumpDataVersion, kvGet, kvSet } from './db.ts';
 import { config } from './config.ts';
 import { distanceKm } from './geo.ts';
 import { nowS, MVT_OFFSET_S } from './time.ts';
-import { syncAll, backfill, backfillMarine } from './sources/openmeteo.ts';
+import { syncAll, backfill, backfillMarine, type SyncResult } from './sources/openmeteo.ts';
 import { syncMetar } from './sources/metar.ts';
 import { syncTideGauges } from './sources/ioc.ts';
 import { syncJtwc } from './sources/jtwc.ts';
@@ -111,13 +111,21 @@ export async function runBackfill(db: DB, paceMs = BACKFILL_PACE_MS): Promise<nu
     n += await syncTideGauges(db, Math.ceil((now - since) / 3600));
     kvSet(db, 'backfilled_since', String(since));
   }
-  const results = [
-    // Charts first: every location since the storm formed, one run per 12 h.
-    ...(storm !== null ? await backfill(db, 'atmos', storm, { all: true, minStepS: 12 * 3600, paceMs, until }) : []),
-    ...(storm !== null ? await backfillMarine(db, storm, paceMs) : []),
-    ...(await backfill(db, 'atmos', since, { paceMs, until })),
+  // Charts first: every location since the storm formed, one run per 12 h. Once the API's
+  // per-minute limit refuses, the pass ends: the next one carries on from what is held.
+  const steps = [
+    () => (storm !== null ? backfill(db, 'atmos', storm, { all: true, minStepS: 12 * 3600, paceMs, until }) : Promise.resolve([])),
+    () => (storm !== null ? backfillMarine(db, storm, paceMs) : Promise.resolve([])),
+    () => backfill(db, 'atmos', since, { paceMs, until }),
   ];
+  const results: SyncResult[] = [];
+  for (const step of steps) {
+    results.push(...(await step()));
+    if (results.some((r) => r.rateLimited)) break;
+  }
   n += results.filter((r) => r.newRun).length;
+  const limited = results.find((r) => r.rateLimited);
+  if (limited) throw new Error(`Open-Meteo rate limit reached at ${limited.model} after ${n} downloads; the next pass carries on`);
   const failed = results.filter((r) => r.error);
   if (failed.length) throw new Error(`${failed.length} backfill downloads failed (retried next pass): ${failed.slice(0, 3).map((f) => `${f.model}: ${f.error}`).join('; ')}`);
   return n;
