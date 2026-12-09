@@ -2,6 +2,10 @@
 #   git clone https://github.com/rocketscientist/KaaniCyclone.git && cd KaaniCyclone
 #   cp .env.example .env        # set OWNER_PASSPHRASE
 #   docker compose up -d --build
+# HTTPS is Cloudflare's: proxied DNS record (orange cloud) to this host, SSL mode "Flexible" (Cloudflare
+# talks to this app over http on port 80). Only Cloudflare should reach port 80: allow just its IP ranges
+# (https://www.cloudflare.com/ips/) in the host firewall, or use a Cloudflare Tunnel with APP_BIND=127.0.0.1.
+# Otherwise anyone can bypass Cloudflare and fake the client address the rate limits rely on.
 # Friend links:  docker compose exec app node server/src/main.ts friend add <island-id>
 #                docker compose exec app node server/src/main.ts friend list | revoke <ref>
 services:
@@ -16,9 +20,9 @@ services:
       DATA_DIR: /data
       HOST: 0.0.0.0
       PORT: "8080"
-    # Only reachable from the host itself; put a TLS reverse proxy (or an SSH tunnel) in front.
+    # The app runs as a non-root user on 8080 inside the container; the host publishes it on port 80.
     ports:
-      - "127.0.0.1:${APP_PORT:-8080}:8080"
+      - "${APP_BIND:-0.0.0.0}:${APP_PORT:-80}:8080"
     volumes:
       - data:/data
     read_only: true

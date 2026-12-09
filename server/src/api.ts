@@ -194,15 +194,45 @@ export function stormsForMap(db: DB, now = nowS()) {
     const headlines = imdLeads ? imdStages(db, s.id).filter((h) => h.seenAt > lastSeen && h.seenAt <= now) : [];
     // The stage now is IMD's latest bulletin headline whichever track leads: it is the official name.
     const stageNow = s.basin === 'NIO' ? imdStageNow(db, s.id, now) : null;
-    const known = Math.max(lastSeen, ...headlines.map((h) => h.seenAt));
-    const stages: { code: string; name: string; from: number; basis: 'observed' | 'bulletin' | 'forecast'; forecast: boolean }[] = [];
-    for (const p of [
-      ...best.map((b) => ({ code: b.category, t: b.t, basis: 'observed' as const })),
-      ...headlines.map((h) => ({ code: h.category, t: h.seenAt, basis: 'bulletin' as const })),
-      ...track.filter((p) => p.t > known).map((p) => ({ code: p.category, t: p.t, basis: 'forecast' as const })),
-    ])
-      if (p.code && p.code !== stages[stages.length - 1]?.code)
-        stages.push({ code: p.code, name: scale(agency).find((c) => c.code === p.code)?.name ?? p.code, from: p.t, basis: p.basis, forecast: p.basis === 'forecast' });
+    type Staged = { t: number; category: string | null };
+    const stagesOf = (ag: Agency, obs: Staged[], heads: { category: string; seenAt: number }[], fc: Staged[]) => {
+      const known = Math.max(obs.length ? obs[obs.length - 1].t : -Infinity, ...heads.map((h) => h.seenAt));
+      const out: { code: string; name: string; from: number; basis: 'observed' | 'bulletin' | 'forecast'; forecast: boolean }[] = [];
+      for (const p of [
+        ...obs.map((b) => ({ code: b.category, t: b.t, basis: 'observed' as const })),
+        ...heads.map((h) => ({ code: h.category, t: h.seenAt, basis: 'bulletin' as const })),
+        ...fc.filter((q) => q.t > known).map((q) => ({ code: q.category, t: q.t, basis: 'forecast' as const })),
+      ])
+        if (p.code && p.code !== out[out.length - 1]?.code)
+          out.push({ code: p.code, name: scale(ag).find((c) => c.code === p.code)?.name ?? p.code, from: p.t, basis: p.basis, forecast: p.basis === 'forecast' });
+      return out;
+    };
+    const stages = stagesOf(agency, best, headlines, track);
+    // IMD's own view when JTWC's newer warning leads: its stages and forecast peak keep the official names
+    // (IMD is the WMO centre for the Maldives) while the map follows the newer track.
+    const imdAdv = !imdLeads && s.basin === 'NIO' ? imdAdvs[0] : undefined;
+    const imd = imdAdv
+      ? (() => {
+          const bul = bulletinOf(imdAdv.id);
+          const fc = points(imdAdv.id).map((p) => {
+            const said = bul?.points.find((b) => b.t === p.valid_time);
+            return {
+              t: p.valid_time,
+              windKmh: kmh(p.vmax_kt),
+              windRangeKmh: said ? ([said.minKmh, said.maxKmh] as [number, number]) : null,
+              gustKmh: kmh(p.gust_kt),
+              category: said ? said.category : p.vmax_kt === null ? null : categorize('IMD', p.vmax_kt).code,
+            };
+          });
+          const obs = (
+            db.prepare(`SELECT run_time t, vmax_kt kt FROM model_tracks WHERE storm_id = ? AND model = 'IMD_OBS' AND tau = 0 ORDER BY run_time`).all(s.id) as { t: number; kt: number | null }[]
+          ).map((b) => ({ t: b.t, category: b.kt === null ? null : categorize('IMD', b.kt).code }));
+          const seen = obs.length ? obs[obs.length - 1].t : -Infinity;
+          const heads = imdStages(db, s.id).filter((h) => h.seenAt > seen && h.seenAt <= now);
+          const peak = fc.reduce<(typeof fc)[number] | null>((m, p) => ((p.windKmh ?? -1) > (m?.windKmh ?? -1) ? p : m), null);
+          return { advisory: { number: imdAdv.number, baseTime: imdAdv.base_time }, scale: categoryScale('IMD'), stages: stagesOf('IMD', obs, heads, fc), now: fc[0] ?? null, peak };
+        })()
+      : null;
     const adt = db
       .prepare(`SELECT run_time t, vmax_kt kt, mslp_hpa mslp FROM model_tracks WHERE storm_id = ? AND model = 'ADT' AND run_time > ? ORDER BY run_time`)
       .all(s.id, now - 3 * 86400) as { t: number; kt: number | null; mslp: number | null }[];
@@ -229,6 +259,7 @@ export function stormsForMap(db: DB, now = nowS()) {
       motionNow,
       stages,
       stageNow,
+      imd,
       cone,
       surge: surge ? { ...surge, issuedAt: latestBulletin!.issued_at } : null,
       // Whose wind radii track[].galeKm comes from: always JTWC's, as IMD gives none.

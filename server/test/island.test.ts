@@ -129,3 +129,36 @@ test('storm map: an age the leading agency has no forecast for is filled from th
     ],
   );
 });
+
+test('storm map: when JTWC’s newer warning leads, IMD’s own stages and forecast peak still come, on IMD’s scale', () => {
+  const db = openMemoryDb();
+  const t0 = nowS() - 3600;
+  db.prepare(`INSERT INTO storms (id, name, basin, first_seen, last_seen) VALUES ('IO062026', 'KAANI', 'NIO', ?, ?)`).run(t0 - 3 * 86400, t0);
+  const ins = db.prepare('INSERT INTO advisory_points (advisory_id, tau, valid_time, lat, lon, vmax_kt, radii) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  const adv = (agency: string, hAgo: number, avg: number, kts: number[]) => {
+    const base = t0 - hAgo * 3600;
+    const id = Number(
+      db.prepare(`INSERT INTO advisories (agency, storm_id, number, base_time, fetched_at, wind_avg_min, raw) VALUES (?, 'IO062026', ?, ?, ?, ?, '')`).run(agency, `${agency}${hAgo}`, base, base, avg).lastInsertRowid,
+    );
+    kts.forEach((kt, i) => ins.run(id, i * 24, base + i * 86400, 2, 78 - i * 2, kt, '{}'));
+  };
+  adv('IMD', 3, 3, [52, 62, 40]); // SCS now (48–63 kt), still SCS at its peak, CS later
+  adv('JTWC', 0, 1, [55, 70, 45]); // newer: JTWC leads
+  const obs = db.prepare(`INSERT INTO model_tracks (storm_id, model, run_time, tau, lat, lon, vmax_kt, source, fetched_at) VALUES ('IO062026', 'IMD_OBS', ?, 0, 2, 80, ?, 'imd', ?)`);
+  obs.run(t0 - 48 * 3600, 25, t0);
+  obs.run(t0 - 24 * 3600, 40, t0);
+  const [s] = stormsForMap(db, t0);
+  assert.equal(s?.agency, 'JTWC');
+  assert.equal(s?.imd?.advisory.number, 'IMD3');
+  assert.equal(s?.imd?.scale[0]?.code, 'LOW');
+  assert.deepEqual(
+    s?.imd?.stages.map((g) => [g.code, g.forecast]),
+    [
+      ['D', false],
+      ['CS', false],
+      ['SCS', true],
+      ['CS', true],
+    ],
+  );
+  assert.equal(s?.imd?.peak?.category, 'SCS');
+});

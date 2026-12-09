@@ -746,15 +746,23 @@ function cycloneSection(h: Home): HTMLElement | null {
   const now = st?.track[0];
   if (!st || !now) return null;
   const name = stormName(st);
+  // Categories are IMD's whenever it has a forecast for this storm (the official centre for the Maldives),
+  // even while JTWC's newer warning leads the map; positions and timing still follow the newest track.
+  const strongest = st.track.reduce((m, p) => ((p.windKmh ?? 0) > (m.windKmh ?? 0) ? p : m), now);
+  const ov =
+    st.agency !== 'IMD' && st.imd
+      ? { agency: 'IMD', scale: st.imd.scale, stages: st.imd.stages, now: st.imd.now ?? undefined, peak: st.imd.peak ?? undefined, advisory: st.imd.advisory }
+      : { agency: st.agency, scale: st.scale, stages: st.stages, now, peak: strongest, advisory: st.advisory };
+  const split = ov.agency !== st.agency;
   // IMD's name first, the approximate US category in brackets.
-  const us = (code: string | null | undefined) => st.scale.find((c) => c.code === code)?.usEquivalent ?? null;
-  const cat = (code: string | null | undefined) => `${catName(st.agency, code)}${us(code) ? ` (${us(code) ?? ''})` : ''}`;
+  const us = (code: string | null | undefined) => ov.scale.find((c) => c.code === code)?.usEquivalent ?? null;
+  const cat = (code: string | null | undefined) => `${catName(ov.agency, code)}${us(code) ? ` (${us(code) ?? ''})` : ''}`;
   // IMD's bulletin headline can be newer than its track: the stage it names is the current one.
-  // The ladder is on the leading agency's scale; IMD's stage only marks it when IMD leads.
-  const curCode = st.agency === 'IMD' && st.stageNow ? st.stageNow.category : now.category;
-  const curFrom = st.stageNow ? (st.stages.find((g) => g.code === st.stageNow?.category && !g.forecast)?.from ?? st.stageNow.seenAt) : null;
+  const curCode = ov.agency === 'IMD' && st.stageNow ? st.stageNow.category : (ov.now?.category ?? null);
+  // When it reached that stage, if the track says; when we first saw the headline is not that time.
+  const curFrom = st.stageNow ? (ov.stages.find((g) => g.code === st.stageNow?.category && !g.forecast)?.from ?? null) : null;
   // Both agencies' current strength, each on its own scale (never converted): IMD 3-minute, JTWC 1-minute.
-  const imdNow = st.agency === 'IMD' ? now : undefined;
+  const imdNow = ov.agency === 'IMD' ? ov.now : undefined;
   const imdWind = imdNow?.windRangeKmh ? `${imdNow.windRangeKmh[0]}–${imdNow.windRangeKmh[1]}` : imdNow?.windKmh ? String(imdNow.windKmh) : '';
   const jn = st.agency === 'JTWC' ? { kmh: now.windKmh, category: now.category ?? '' } : st.jtwc?.now;
   const jtT = st.agency === 'JTWC' ? now.t : st.jtwc?.advisory.baseTime;
@@ -763,10 +771,10 @@ function cycloneSection(h: Home): HTMLElement | null {
   type Step = { t: number; agency: string | null; code: string | null; text: string; kind: 'observed' | 'now' | 'forecast' };
   const steps: Step[] = [];
   const kmh = (v: number | null) => (v ? `, ${v} km/h` : '');
-  // Stages are the leading agency's own: IMD's official ones for the Maldives when it has issued them.
-  st.stages.forEach((g, i) => {
+  // Stages on the scale shown: IMD's official ones for the Maldives when it has issued them.
+  ov.stages.forEach((g, i) => {
     const verb = i === 0 ? (g.forecast ? 'Forms as' : 'Formed as') : g.forecast ? 'Becomes' : 'Became';
-    steps.push({ t: g.from, agency: st.agency, code: g.code, text: `${verb} a ${cat(g.code)}${g.basis === 'bulletin' ? ` (IMD bulletin, by ${hhmm(g.from)})` : ''}`, kind: g.forecast ? 'forecast' : 'observed' });
+    steps.push({ t: g.from, agency: ov.agency, code: g.code, text: `${verb} a ${cat(g.code)}${g.basis === 'bulletin' ? ` (IMD bulletin, by ${hhmm(g.from)})` : ''}`, kind: g.forecast ? 'forecast' : 'observed' });
   });
   // The agency's stated motion first: a re-analysed fix makes a speed worked out from positions jump.
   const last2 = st.best.filter((b) => b.t < now.t).slice(-1)[0];
@@ -777,14 +785,17 @@ function cycloneSection(h: Home): HTMLElement | null {
       : null;
   // An agency's newest position can be hours old (IMD's track page lags its bulletins): say whose and when.
   const stale = Date.now() / 1000 - now.t > 3 * H;
-  steps.push({ t: now.t, agency: st.agency, code: now.category, text: `${stale ? `${st.agency}’s latest position:` : 'Now'} ${cat(now.category)}${kmh(now.windKmh)}${move ? `, moving ${move.dir} at ${move.kmh} km/h` : ''}`, kind: 'now' });
+  const nowText = split
+    ? `${st.agency}’s latest position (${hhmm(now.t)}): ${cat(curCode)} on IMD’s scale; ${catName(st.agency, now.category)}${kmh(now.windKmh)} on ${st.agency}’s`
+    : `${stale ? `${st.agency}’s latest position:` : 'Now'} ${cat(now.category)}${kmh(now.windKmh)}`;
+  steps.push({ t: now.t, agency: ov.agency, code: split ? curCode : now.category, text: `${nowText}${move ? `, moving ${move.dir} at ${move.kmh} km/h` : ''}`, kind: 'now' });
   const cp = closestPass(st, h.isl);
   if (cp && cp.t > now.t) {
     const at = st.track.reduce((m, p) => (Math.abs(p.t - cp.t) < Math.abs(m.t - cp.t) ? p : m));
     steps.push({ t: cp.t, agency: st.agency, code: at.category, text: `Closest to the Maldives: ${Math.round(cp.km)} km from ${cp.island}`, kind: 'forecast' });
   }
   const end = st.track[st.track.length - 1];
-  if (end && end !== now && !steps.some((x) => x.t === end.t)) steps.push({ t: end.t, agency: st.agency, code: end.category, text: `End of the forecast: ${cat(end.category)}${kmh(end.windKmh)}`, kind: 'forecast' });
+  if (!split && end && end !== now && !steps.some((x) => x.t === end.t)) steps.push({ t: end.t, agency: st.agency, code: end.category, text: `End of the forecast: ${cat(end.category)}${kmh(end.windKmh)}`, kind: 'forecast' });
   steps.sort((a, b) => a.t - b.t);
   // Short by design, but past stages are facts and stay: the far end of the forecast goes first,
   // keeping the closest approach.
@@ -797,36 +808,36 @@ function cycloneSection(h: Home): HTMLElement | null {
   const others = h.storms.filter((x) => x !== st && x.track[0]).map((x) => `${stormName(x)}, ${catName(x.agency, x.track[0]!.category)}, ${Math.round(kmBetween(MALDIVES, x.track[0]!)).toLocaleString('en')} km ${towards(MALDIVES, x.track[0]!)} of the Maldives`);
   const more = el('button', { class: 'link' }, 'All category scales');
   more.addEventListener('click', categorySheet);
-  const peak = st.track.reduce((m, p) => ((p.windKmh ?? 0) > (m.windKmh ?? 0) ? p : m), now);
+  const peak = ov.peak;
   // Full rows up to one category above the forecast peak; the rest fold into one "not forecast" row,
   // and the ladder grows by itself when a warning raises the peak.
-  const nowIdx = st.scale.findIndex((c) => c.code === curCode);
-  const peakIdx = Math.max(nowIdx, st.scale.findIndex((c) => c.code === peak.category));
-  const shown = st.scale.slice(0, peakIdx + 2);
-  const folded = st.scale.slice(peakIdx + 2);
+  const nowIdx = ov.scale.findIndex((c) => c.code === curCode);
+  const peakIdx = Math.max(nowIdx, ov.scale.findIndex((c) => c.code === peak?.category));
+  const shown = ov.scale.slice(0, peakIdx + 2);
+  const folded = ov.scale.slice(peakIdx + 2);
   const range = (c: { minKmh: number; maxKmh: number | null }) => (c.minKmh === 0 ? `up to ${c.maxKmh ?? 0} km/h` : c.maxKmh === null ? `${c.minKmh}+ km/h` : `${c.minKmh}–${c.maxKmh} km/h`);
   const row = (cls: string, chip: string, label: (string | HTMLElement | null)[], wind: string, danger: string) =>
     el('li', { class: cls }, el('span', { class: `lad-chip ${chip}` }), el('span', { class: 'lad-name' }, ...label), el('span', { class: 'lad-wind num' }, wind), el('span', { class: 'lad-danger' }, danger));
   const top = folded[0];
   // Only what an agency publishes: no percentages of our own making.
-  const official = st.agency === 'IMD' ? 'IMD’s official forecast' : `${st.agency}’s forecast`;
+  const official = ov.agency === 'IMD' ? 'IMD’s official forecast' : `${ov.agency}’s forecast`;
   // The forecast peak in the agency's own words, and whether it reaches the next category up. The
   // category is the one the agency states for that point, never renamed by comparing numbers.
-  const bulletin = st.agency === 'IMD' && st.advisory?.number.startsWith('NB') ? ` (bulletin No. ${Number(st.advisory.number.slice(2))})` : '';
-  const peakWind = peak.windRangeKmh ? `${peak.windRangeKmh[0]}–${peak.windRangeKmh[1]} km/h` : peak.windKmh ? `${peak.windKmh} km/h` : '';
-  const above = st.scale[st.scale.findIndex((c) => c.code === peak.category) + 1];
+  const bulletin = ov.agency === 'IMD' && ov.advisory?.number.startsWith('NB') ? ` (bulletin No. ${Number(ov.advisory.number.slice(2))})` : '';
+  const peakWind = peak?.windRangeKmh ? `${peak.windRangeKmh[0]}–${peak.windRangeKmh[1]} km/h` : peak?.windKmh ? `${peak.windKmh} km/h` : '';
+  const above = peak ? ov.scale[ov.scale.findIndex((c) => c.code === peak.category) + 1] : undefined;
   const outlook =
-    peak !== now
+    peak && peak.t > (ov.now?.t ?? now.t)
       ? `${official}${bulletin}: peak ${cat(peak.category)}${peakWind ? `, ${peakWind}` : ''}${peak.gustKmh ? ` gusting to ${peak.gustKmh} km/h` : ''}, on ${dayPart(peak.t)}.${
-          above && peak.category ? ` It does not forecast a ${above.name} (${above.minKmh} km/h or more${st.agency === 'IMD' ? ' on IMD’s 3-minute scale' : ''}).` : ''
+          above && peak.category ? ` It does not forecast a ${above.name} (${above.minKmh} km/h or more${ov.agency === 'IMD' ? ' on IMD’s 3-minute scale' : ''}).` : ''
         }`
       : '';
-  const jt = st.agency !== 'JTWC' ? st.jtwc : null;
+  const jt = ov.agency !== 'JTWC' ? st.jtwc : null;
   // JTWC rates confidence per forecast period; the lowest one is the honest summary.
   const lowest = (xs: { level: string }[] | undefined) => (xs?.length ? (['LOW', 'MEDIUM', 'HIGH'].find((l) => xs.some((x) => x.level === l)) ?? null) : null);
   const strengthConf = lowest(jt?.confidence?.intensity);
   const trackConf = lowest(jt?.confidence?.track);
-  const catAt = (kmh: number) => [...st.scale].reverse().find((c) => kmh >= c.minKmh);
+  const catAt = (kmh: number) => [...ov.scale].reverse().find((c) => kmh >= c.minKmh);
   const kt2kmh = (kt: number) => Math.round(kt * 1.852);
   const jtwcBlock = jt
     ? el(
@@ -848,7 +859,7 @@ function cycloneSection(h: Home): HTMLElement | null {
                 const c = catAt(lo);
                 return [
                   i ? ' · ' : '',
-                  el('span', { class: 'mpeak' }, el('span', { class: `lad-chip ${catClass(st.agency, c?.code)}` }), `${m.atLeast ? 'over ' : ''}${lo}${m.ktHigh ? `–${kt2kmh(m.ktHigh)}` : ''} km/h (${MODEL_NAME[m.model] ?? m.model})`),
+                  el('span', { class: 'mpeak' }, el('span', { class: `lad-chip ${catClass(ov.agency, c?.code)}` }), `${m.atLeast ? 'over ' : ''}${lo}${m.ktHigh ? `–${kt2kmh(m.ktHigh)}` : ''} km/h (${MODEL_NAME[m.model] ?? m.model})`),
                 ];
               }),
             )
@@ -857,16 +868,16 @@ function cycloneSection(h: Home): HTMLElement | null {
     : null;
   const ladder = el(
     'ol',
-    { class: 'ladder', 'aria-label': `${st.agency} storm categories, strongest first` },
+    { class: 'ladder', 'aria-label': `${ov.agency} storm categories, strongest first` },
     el('li', { class: 'lad-head', 'aria-hidden': 'true' }, el('span'), el('span', {}, 'Category'), el('span', { class: 'lad-wind' }, 'Wind near centre'), el('span', { class: 'lad-danger' }, 'What it means')),
-    top ? row('folded', catClass(st.agency, top.code), [folded.length > 1 ? `${top.name} and above` : top.name], `${top.minKmh}+ km/h`, 'Not forecast.') : null,
+    top ? row('folded', catClass(ov.agency, top.code), [folded.length > 1 ? `${top.name} and above` : top.name], `${top.minKmh}+ km/h`, 'Not forecast.') : null,
     ...[...shown].reverse().map((c) => {
-      const i = st.scale.indexOf(c);
-      const danger = DANGER[`${st.agency}:${c.code}`] ?? DANGER[catClass(st.agency, c.code)] ?? '';
+      const i = ov.scale.indexOf(c);
+      const danger = DANGER[`${ov.agency}:${c.code}`] ?? DANGER[catClass(ov.agency, c.code)] ?? '';
       return row(
         i === nowIdx ? 'on' : '',
-        catClass(st.agency, c.code),
-        [c.name, c.usEquivalent ? el('span', { class: 'lad-us' }, ` (${c.usEquivalent})`) : null, i === nowIdx ? el('span', { class: 'tl-tag now' }, 'now') : null, peak !== now && i === peakIdx ? el('span', { class: 'tl-tag' }, `forecast peak, ${dayPart(peak.t)}`) : null],
+        catClass(ov.agency, c.code),
+        [c.name, c.usEquivalent ? el('span', { class: 'lad-us' }, ` (${c.usEquivalent})`) : null, i === nowIdx ? el('span', { class: 'tl-tag now' }, 'now') : null, peak && peak.t > (ov.now?.t ?? now.t) && i === peakIdx ? el('span', { class: 'tl-tag' }, `forecast peak, ${dayPart(peak.t)}`) : null],
         range(c),
         i > peakIdx ? `Only if it strengthens more than forecast. ${danger}` : danger,
       );
@@ -879,8 +890,8 @@ function cycloneSection(h: Home): HTMLElement | null {
     el(
       'p',
       { class: 'lead' },
-      curFrom !== null
-        ? `${name} is a ${st.stageNow?.name ?? ''} on IMD’s scale${imdWind ? `, ${imdWind} km/h` : ''} (IMD, ${st.agency === 'IMD' ? hhmm(now.t) : `since ${dayDate(curFrom)} ${hhmm(curFrom)}`}).${jtNowText}${st.agency !== 'IMD' ? ' JTWC’s warning is newer, so its track and forecast are used below.' : st.jtwc ? ' IMD’s bulletin is newer, so its track and forecast are used below.' : ''}`
+      st.stageNow
+        ? `${name} is a ${st.stageNow.name} on IMD’s scale${imdWind ? `, ${imdWind} km/h` : ''} (IMD, ${st.agency === 'IMD' ? hhmm(now.t) : curFrom !== null ? `since ${dayDate(curFrom)} ${hhmm(curFrom)}` : 'latest bulletin'}).${jtNowText}${split ? ' JTWC’s warning is newer, so the maps follow its track; categories below are IMD’s.' : st.agency !== 'IMD' ? ' JTWC’s warning is newer, so its track and forecast are used below.' : st.jtwc ? ' IMD’s bulletin is newer, so its track and forecast are used below.' : ''}`
         : `${name} is a ${cat(now.category)}${now.windKmh ? `, ${now.windKmh} km/h near its centre` : ''}${stale ? ` (${st.agency}, ${hhmm(now.t)})` : ''}.`,
       satNow ? ` Latest satellite estimate: ${satNow.windKmh} km/h at ${hhmm(satNow.t)} (CIMSS, 1-minute wind, unofficial).` : '',
       cp && cp.t > now.t ? ` Closest to the Maldives on ${dayPart(cp.t)}: ${Math.round(cp.km)} km from ${cp.island}.` : '',
@@ -921,8 +932,8 @@ function cycloneSection(h: Home): HTMLElement | null {
     el(
       'p',
       { class: 'sub explain' },
-      `Categories are ${st.agency === 'IMD' ? 'IMD’s (RSMC New Delhi, the official centre for the Maldives), on 3-minute average winds near the centre. ' : st.agency === 'JTWC' ? 'JTWC’s (US scale, 1-minute average winds near the centre), because JTWC’s warning is newer than IMD’s published track. The official scale for the Maldives is IMD’s, on 3-minute winds, which read lower. ' : `${st.agency}’s, by the wind near the centre. `}`,
-      st.scale.some((c) => c.usEquivalent) ? 'US categories in brackets are approximate: the US scale uses 1-minute winds. ' : '',
+      `Categories are ${ov.agency === 'IMD' ? 'IMD’s (RSMC New Delhi, the official centre for the Maldives), on 3-minute average winds near the centre. ' : st.agency === 'JTWC' ? 'JTWC’s (US scale, 1-minute average winds near the centre), because JTWC’s warning is newer than IMD’s published track. The official scale for the Maldives is IMD’s, on 3-minute winds, which read lower. ' : `${st.agency}’s, by the wind near the centre. `}`,
+      ov.scale.some((c) => c.usEquivalent) ? 'US categories in brackets are approximate: the US scale uses 1-minute winds. ' : '',
       'The danger column is near the centre. What each island gets is its impact level, below. ',
       more,
     ),

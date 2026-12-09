@@ -312,11 +312,20 @@ export interface MapStorm {
   surge?: { minM: number | null; maxM: number | null; where: string | null; sentence: string; issuedAt: number | null } | null;
   /** CIMSS satellite estimates (1-minute wind), unofficial: never the category. */
   satellite?: { source: 'CIMSS ADT'; windAvgMin: number; points: { t: number; windKmh: number | null; mslp: number | null }[] } | null;
+  /** IMD's own stages and forecast peak, on its scale, when JTWC's newer warning leads the map. */
+  imd?: {
+    advisory: { number: string; baseTime: number };
+    scale: MapStorm['scale'];
+    stages: MapStorm['stages'];
+    now: StormPoint | null;
+    peak: StormPoint | null;
+  } | null;
   /** IMD's current stage from its latest bulletin headline, newer than its track page can be. */
   stageNow?: { category: string; name: string; seenAt: number; source: 'IMD' } | null;
   /** IMD's likelihood wording as MMS's cyclone alert quotes it, with IMD's % band for each term. */
   outlook?: { source: 'MMS'; issuedAt: number; url: string; statements: { term: string; minPct: number; maxPct: number; category: string | null; sentence: string }[] } | null;
 }
+type StormPoint = { t: number; windKmh: number | null; windRangeKmh?: [number, number] | null; gustKmh?: number | null; category: string | null };
 type JtwcConf = { fromH: number; toH: number; level: 'HIGH' | 'MEDIUM' | 'LOW' };
 export interface Score {
   model: string;
