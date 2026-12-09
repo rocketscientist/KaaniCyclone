@@ -1,0 +1,1522 @@
+[
+{
+"name": "Baarah",
+"atoll": "Haa Alifu",
+"lat": 6.816896,
+"lon": 73.207675,
+"osm_id": "way/19879757",
+"match": "wikidata"
+},
+{
+"name": "Dhiddhoo",
+"atoll": "Haa Alifu",
+"lat": 6.886572,
+"lon": 73.109373,
+"osm_id": "way/19879294",
+"match": "wikidata"
+},
+{
+"name": "Filladhoo",
+"atoll": "Haa Alifu",
+"lat": 6.896942,
+"lon": 73.228248,
+"osm_id": "way/19879519",
+"match": "wikidata"
+},
+{
+"name": "Hoarafushi",
+"atoll": "Haa Alifu",
+"lat": 6.975833,
+"lon": 72.893346,
+"osm_id": "way/19879386",
+"match": "wikidata"
+},
+{
+"name": "Ihavandhoo",
+"atoll": "Haa Alifu",
+"lat": 6.954915,
+"lon": 72.926296,
+"osm_id": "way/19879728",
+"match": "wikidata"
+},
+{
+"name": "Kelaa",
+"atoll": "Haa Alifu",
+"lat": 6.951829,
+"lon": 73.215508,
+"osm_id": "way/485114123",
+"match": "wikidata"
+},
+{
+"name": "Maarandhoo",
+"atoll": "Haa Alifu",
+"lat": 6.852406,
+"lon": 72.98438,
+"osm_id": "way/19879729",
+"match": "wikidata"
+},
+{
+"name": "Mulhadhoo",
+"atoll": "Haa Alifu",
+"lat": 7.015423,
+"lon": 72.996837,
+"osm_id": "way/19879752",
+"match": "wikidata"
+},
+{
+"name": "Muraidhoo",
+"atoll": "Haa Alifu",
+"lat": 6.837783,
+"lon": 73.16717,
+"osm_id": "way/19879436",
+"match": "wikidata"
+},
+{
+"name": "Thakandhoo",
+"atoll": "Haa Alifu",
+"lat": 6.84445,
+"lon": 72.995567,
+"osm_id": "way/19879278",
+"match": "wikidata"
+},
+{
+"name": "Thuraakunu",
+"atoll": "Haa Alifu",
+"lat": 7.103949,
+"lon": 72.898919,
+"osm_id": "way/19879682",
+"match": "wikidata"
+},
+{
+"name": "Uligamu",
+"atoll": "Haa Alifu",
+"lat": 7.084029,
+"lon": 72.9253,
+"osm_id": "way/19879531",
+"match": "wikidata"
+},
+{
+"name": "Utheemu",
+"atoll": "Haa Alifu",
+"lat": 6.834896,
+"lon": 73.112368,
+"osm_id": "way/19879415",
+"match": "wikidata"
+},
+{
+"name": "Vashafaru",
+"atoll": "Haa Alifu",
+"lat": 6.898657,
+"lon": 73.159074,
+"osm_id": "way/19879406",
+"match": "wikidata"
+},
+{
+"name": "Hanimaadhoo",
+"atoll": "Haa Dhaalu",
+"lat": 6.75139,
+"lon": 73.16602,
+"osm_id": "way/19879614",
+"match": "wikidata"
+},
+{
+"name": "Finey",
+"atoll": "Haa Dhaalu",
+"lat": 6.745925,
+"lon": 73.053455,
+"osm_id": "way/19879506",
+"match": "wikidata"
+},
+{
+"name": "Naivaadhoo",
+"atoll": "Haa Dhaalu",
+"lat": 6.747107,
+"lon": 72.934719,
+"osm_id": "way/19879577",
+"match": "wikidata"
+},
+{
+"name": "Nolhivaranfaru",
+"atoll": "Haa Dhaalu",
+"lat": 6.69333,
+"lon": 73.117052,
+"osm_id": "way/19879642",
+"match": "wikidata"
+},
+{
+"name": "Nellaidhoo",
+"atoll": "Haa Dhaalu",
+"lat": 6.714834,
+"lon": 72.947035,
+"osm_id": "way/19879749",
+"match": "wikidata"
+},
+{
+"name": "Nolhivaram",
+"atoll": "Haa Dhaalu",
+"lat": 6.66253,
+"lon": 73.082482,
+"osm_id": "way/19879270",
+"match": "wikidata"
+},
+{
+"name": "Kurinbi",
+"atoll": "Haa Dhaalu",
+"lat": 6.665606,
+"lon": 72.996558,
+"osm_id": "way/19879371",
+"match": "wikidata"
+},
+{
+"name": "Kulhudhuffushi",
+"atoll": "Haa Dhaalu",
+"lat": 6.622933,
+"lon": 73.070943,
+"osm_id": "node/4411478480",
+"match": "wikidata"
+},
+{
+"name": "Kumundhoo",
+"atoll": "Haa Dhaalu",
+"lat": 6.571262,
+"lon": 73.051748,
+"osm_id": "way/122946807",
+"match": "wikidata"
+},
+{
+"name": "Neykurendhoo",
+"atoll": "Haa Dhaalu",
+"lat": 6.543099,
+"lon": 72.979793,
+"osm_id": "way/19879344",
+"match": "wikidata"
+},
+{
+"name": "Vaikaradhoo",
+"atoll": "Haa Dhaalu",
+"lat": 6.549918,
+"lon": 72.953046,
+"osm_id": "way/19879423",
+"match": "wikidata"
+},
+{
+"name": "Makunudhoo",
+"atoll": "Haa Dhaalu",
+"lat": 6.409197,
+"lon": 72.705209,
+"osm_id": "way/19879365",
+"match": "wikidata"
+},
+{
+"name": "Hirimaradhoo",
+"atoll": "Haa Dhaalu",
+"lat": 6.724901,
+"lon": 73.024299,
+"osm_id": "way/19879567",
+"match": "wikidata"
+},
+{
+"name": "Bileffahi",
+"atoll": "Shaviyani",
+"lat": 6.338073,
+"lon": 72.973079,
+"osm_id": "way/19879561",
+"match": "wikidata"
+},
+{
+"name": "Feevah",
+"atoll": "Shaviyani",
+"lat": 6.348974,
+"lon": 73.209552,
+"osm_id": "way/19879633",
+"match": "wikidata"
+},
+{
+"name": "Feydhoo",
+"atoll": "Shaviyani",
+"lat": 6.36038,
+"lon": 73.048827,
+"osm_id": "way/19879705",
+"match": "wikidata"
+},
+{
+"name": "Foakaidhoo",
+"atoll": "Shaviyani",
+"lat": 6.326764,
+"lon": 73.149106,
+"osm_id": "way/19879434",
+"match": "wikidata"
+},
+{
+"name": "Funadhoo",
+"atoll": "Shaviyani",
+"lat": 6.148829,
+"lon": 73.290369,
+"osm_id": "node/4411498662",
+"match": "wikidata"
+},
+{
+"name": "Goidhoo",
+"atoll": "Shaviyani",
+"lat": 6.43007,
+"lon": 72.929781,
+"osm_id": "way/19879433",
+"match": "wikidata"
+},
+{
+"name": "Kanditheemu",
+"atoll": "Shaviyani",
+"lat": 6.44072,
+"lon": 72.915967,
+"osm_id": "way/19879536",
+"match": "wikidata"
+},
+{
+"name": "Komandoo",
+"atoll": "Shaviyani",
+"lat": 6.053981,
+"lon": 73.053855,
+"osm_id": "way/19879427",
+"match": "wikidata"
+},
+{
+"name": "Lhaimagu",
+"atoll": "Shaviyani",
+"lat": 6.163969,
+"lon": 73.251374,
+"osm_id": "way/19879361",
+"match": "wikidata"
+},
+{
+"name": "Maaungoodhoo",
+"atoll": "Shaviyani",
+"lat": 6.036704,
+"lon": 73.283721,
+"osm_id": "way/19879402",
+"match": "wikidata"
+},
+{
+"name": "Maroshi",
+"atoll": "Shaviyani",
+"lat": 6.209745,
+"lon": 73.061519,
+"osm_id": "way/19879449",
+"match": "wikidata"
+},
+{
+"name": "Milandhoo",
+"atoll": "Shaviyani",
+"lat": 6.28697,
+"lon": 73.244411,
+"osm_id": "way/19879544",
+"match": "wikidata"
+},
+{
+"name": "Narudhoo",
+"atoll": "Shaviyani",
+"lat": 6.264302,
+"lon": 73.218141,
+"osm_id": "way/19879348",
+"match": "wikidata"
+},
+{
+"name": "Noomaraa",
+"atoll": "Shaviyani",
+"lat": 6.43415,
+"lon": 73.069078,
+"osm_id": "way/19879462",
+"match": "wikidata"
+},
+{
+"name": "Foddhoo",
+"atoll": "Noonu",
+"lat": 5.743783,
+"lon": 73.216086,
+"osm_id": "way/19879407",
+"match": "wikidata"
+},
+{
+"name": "Henbadhoo",
+"atoll": "Noonu",
+"lat": 5.967633,
+"lon": 73.392818,
+"osm_id": "way/19879556",
+"match": "wikidata"
+},
+{
+"name": "Holhudhoo",
+"atoll": "Noonu",
+"lat": 5.755037,
+"lon": 73.262963,
+"osm_id": "way/19879308",
+"match": "wikidata"
+},
+{
+"name": "Kendhikulhudhoo",
+"atoll": "Noonu",
+"lat": 5.952341,
+"lon": 73.415076,
+"osm_id": "way/19879474",
+"match": "wikidata"
+},
+{
+"name": "Kudafari",
+"atoll": "Noonu",
+"lat": 5.882746,
+"lon": 73.400057,
+"osm_id": "node/6823305581",
+"match": "wikidata"
+},
+{
+"name": "Landhoo",
+"atoll": "Noonu",
+"lat": 5.881635,
+"lon": 73.466541,
+"osm_id": "way/19879426",
+"match": "wikidata"
+},
+{
+"name": "Lhohi",
+"atoll": "Noonu",
+"lat": 5.815778,
+"lon": 73.377498,
+"osm_id": "way/19879491",
+"match": "wikidata"
+},
+{
+"name": "Maafaru",
+"atoll": "Noonu",
+"lat": 5.824081,
+"lon": 73.468727,
+"osm_id": "way/19879285",
+"match": "wikidata"
+},
+{
+"name": "Maalhendhoo",
+"atoll": "Noonu",
+"lat": 5.902275,
+"lon": 73.45612,
+"osm_id": "way/19879612",
+"match": "wikidata"
+},
+{
+"name": "Magoodhoo",
+"atoll": "Noonu",
+"lat": 5.776297,
+"lon": 73.362341,
+"osm_id": "way/19879339",
+"match": "wikidata"
+},
+{
+"name": "Manadhoo",
+"atoll": "Noonu",
+"lat": 5.766666,
+"lon": 73.412383,
+"osm_id": "node/9554881154",
+"match": "wikidata"
+},
+{
+"name": "Miladhoo",
+"atoll": "Noonu",
+"lat": 5.790501,
+"lon": 73.362559,
+"osm_id": "node/6822805013",
+"match": "wikidata"
+},
+{
+"name": "Velidhoo",
+"atoll": "Noonu",
+"lat": 5.664131,
+"lon": 73.272975,
+"osm_id": "way/19879320",
+"match": "wikidata"
+},
+{
+"name": "Alifushi",
+"atoll": "Raa",
+"lat": 5.967216,
+"lon": 72.953018,
+"osm_id": "way/19879732",
+"match": "wikidata"
+},
+{
+"name": "Angolhitheemu",
+"atoll": "Raa",
+"lat": 5.792977,
+"lon": 73.006633,
+"osm_id": "way/19879383",
+"match": "wikidata"
+},
+{
+"name": "Fainu",
+"atoll": "Raa",
+"lat": 5.46335,
+"lon": 73.034576,
+"osm_id": "way/19879580",
+"match": "wikidata"
+},
+{
+"name": "Hulhudhuffaaru",
+"atoll": "Raa",
+"lat": 5.765931,
+"lon": 73.012341,
+"osm_id": "way/19879750",
+"match": "wikidata"
+},
+{
+"name": "Inguraidhoo",
+"atoll": "Raa",
+"lat": 5.476865,
+"lon": 73.03662,
+"osm_id": "way/19879262",
+"match": "wikidata"
+},
+{
+"name": "Innamaadhoo",
+"atoll": "Raa",
+"lat": 5.549442,
+"lon": 73.044024,
+"osm_id": "way/19879253",
+"match": "wikidata"
+},
+{
+"name": "Dhuvaafaru",
+"atoll": "Raa",
+"lat": 5.629816,
+"lon": 73.04119,
+"osm_id": "way/19879640",
+"match": "wikidata"
+},
+{
+"name": "Kinolhas",
+"atoll": "Raa",
+"lat": 5.44842,
+"lon": 73.030657,
+"osm_id": "way/19879328",
+"match": "wikidata"
+},
+{
+"name": "Maakurathu",
+"atoll": "Raa",
+"lat": 5.606179,
+"lon": 73.043334,
+"osm_id": "way/19879327",
+"match": "wikidata"
+},
+{
+"name": "Maduvvaree",
+"atoll": "Raa",
+"lat": 5.486491,
+"lon": 72.896137,
+"osm_id": "way/19879389",
+"match": "name"
+},
+{
+"name": "Meedhoo",
+"atoll": "Raa",
+"lat": 5.458007,
+"lon": 72.955456,
+"osm_id": "way/145235579",
+"match": "wikidata"
+},
+{
+"name": "Rasgetheemu",
+"atoll": "Raa",
+"lat": 5.807755,
+"lon": 73.002976,
+"osm_id": "way/19879707",
+"match": "wikidata"
+},
+{
+"name": "Rasmaadhoo",
+"atoll": "Raa",
+"lat": 5.563014,
+"lon": 73.043709,
+"osm_id": "way/19879388",
+"match": "wikidata"
+},
+{
+"name": "Ungoofaaru",
+"atoll": "Raa",
+"lat": 5.668063,
+"lon": 73.030172,
+"osm_id": "node/4016344378",
+"match": "wikidata"
+},
+{
+"name": "Vaadhoo",
+"atoll": "Raa",
+"lat": 5.855445,
+"lon": 72.990804,
+"osm_id": "way/19879704",
+"match": "wikidata"
+},
+{
+"name": "Dharavandhoo",
+"atoll": "Baa",
+"lat": 5.156758,
+"lon": 73.130402,
+"osm_id": "way/19879730",
+"match": "wikidata"
+},
+{
+"name": "Dhonfanu",
+"atoll": "Baa",
+"lat": 5.188109,
+"lon": 73.123048,
+"osm_id": "way/19879431",
+"match": "wikidata"
+},
+{
+"name": "Eydhafushi",
+"atoll": "Baa",
+"lat": 5.103336,
+"lon": 73.070365,
+"osm_id": "node/4017107867",
+"match": "wikidata"
+},
+{
+"name": "Fehendhoo",
+"atoll": "Baa",
+"lat": 4.881993,
+"lon": 72.967644,
+"osm_id": "way/176651325",
+"match": "wikidata"
+},
+{
+"name": "Fulhadhoo",
+"atoll": "Baa",
+"lat": 4.884655,
+"lon": 72.931825,
+"osm_id": "way/176651328",
+"match": "wikidata"
+},
+{
+"name": "Goidhoo",
+"atoll": "Baa",
+"lat": 4.870911,
+"lon": 73.000289,
+"osm_id": "way/176651337",
+"match": "name"
+},
+{
+"name": "Hithaadhoo",
+"atoll": "Baa",
+"lat": 5.007554,
+"lon": 72.922776,
+"osm_id": "way/19879463",
+"match": "wikidata"
+},
+{
+"name": "Kamadhoo",
+"atoll": "Baa",
+"lat": 5.282168,
+"lon": 73.137092,
+"osm_id": "way/19879283",
+"match": "wikidata"
+},
+{
+"name": "Kendhoo",
+"atoll": "Baa",
+"lat": 5.275349,
+"lon": 73.010233,
+"osm_id": "way/19879500",
+"match": "wikidata"
+},
+{
+"name": "Kihaadhoo",
+"atoll": "Baa",
+"lat": 5.215254,
+"lon": 73.125137,
+"osm_id": "way/19879239",
+"match": "wikidata"
+},
+{
+"name": "Kudarikilu",
+"atoll": "Baa",
+"lat": 5.300294,
+"lon": 73.070942,
+"osm_id": "way/19879572",
+"match": "wikidata"
+},
+{
+"name": "Maalhos",
+"atoll": "Baa",
+"lat": 5.134799,
+"lon": 73.108073,
+"osm_id": "way/19879346",
+"match": "wikidata"
+},
+{
+"name": "Thulhaadhoo",
+"atoll": "Baa",
+"lat": 5.021653,
+"lon": 72.841235,
+"osm_id": "way/19879690",
+"match": "wikidata"
+},
+{
+"name": "Hinnavaru",
+"atoll": "Lhaviyani",
+"lat": 5.492392,
+"lon": 73.411498,
+"osm_id": "way/441740990",
+"match": "wikidata"
+},
+{
+"name": "Kurendhoo",
+"atoll": "Lhaviyani",
+"lat": 5.333814,
+"lon": 73.46364,
+"osm_id": "way/19879351",
+"match": "wikidata"
+},
+{
+"name": "Maafilaafushi",
+"atoll": "Lhaviyani",
+"lat": 5.363003,
+"lon": 73.417755,
+"osm_id": "way/19879443",
+"match": "wikidata"
+},
+{
+"name": "Naifaru",
+"atoll": "Lhaviyani",
+"lat": 5.444778,
+"lon": 73.36524,
+"osm_id": "node/4411483369",
+"match": "wikidata"
+},
+{
+"name": "Olhuvelifushi",
+"atoll": "Lhaviyani",
+"lat": 5.278298,
+"lon": 73.607239,
+"osm_id": "node/6822625006",
+"match": "wikidata"
+},
+{
+"name": "Dhiffushi",
+"atoll": "Kaafu",
+"lat": 4.442045,
+"lon": 73.714411,
+"osm_id": "way/19881957",
+"match": "wikidata"
+},
+{
+"name": "Gaafaru",
+"atoll": "Kaafu",
+"lat": 4.736485,
+"lon": 73.499551,
+"osm_id": "way/19882022",
+"match": "wikidata"
+},
+{
+"name": "Gulhi",
+"atoll": "Kaafu",
+"lat": 3.990354,
+"lon": 73.509412,
+"osm_id": "way/382002846",
+"match": "wikidata"
+},
+{
+"name": "Guraidhoo",
+"atoll": "Kaafu",
+"lat": 3.901703,
+"lon": 73.466091,
+"osm_id": "way/19882058",
+"match": "wikidata"
+},
+{
+"name": "Himmafushi",
+"atoll": "Kaafu",
+"lat": 4.308563,
+"lon": 73.571041,
+"osm_id": "way/19881975",
+"match": "wikidata"
+},
+{
+"name": "Hulhumalé",
+"atoll": "Malé City",
+"lat": 4.213938,
+"lon": 73.538513,
+"osm_id": "node/2334944290",
+"match": "wikidata"
+},
+{
+"name": "Huraa",
+"atoll": "Kaafu",
+"lat": 4.333767,
+"lon": 73.601321,
+"osm_id": "way/19881900",
+"match": "wikidata"
+},
+{
+"name": "Kaashidhoo",
+"atoll": "Kaafu",
+"lat": 4.957002,
+"lon": 73.459628,
+"osm_id": "way/19882004",
+"match": "wikidata"
+},
+{
+"name": "Malé",
+"atoll": "Malé City",
+"lat": 4.177988,
+"lon": 73.510739,
+"osm_id": "node/3385374395",
+"match": "wikidata"
+},
+{
+"name": "Maafushi",
+"atoll": "Kaafu",
+"lat": 3.941162,
+"lon": 73.489659,
+"osm_id": "relation/9328389",
+"match": "wikidata"
+},
+{
+"name": "Thulusdhoo",
+"atoll": "Kaafu",
+"lat": 4.37485,
+"lon": 73.651907,
+"osm_id": "node/4868156311",
+"match": "wikidata"
+},
+{
+"name": "Villimalé (formerly known as Villingili)",
+"atoll": "Malé City",
+"lat": 4.173503,
+"lon": 73.485353,
+"osm_id": "way/19882190",
+"match": "osm-feature-fallback"
+},
+{
+"name": "Bodufolhudhoo",
+"atoll": "Alifu Alifu",
+"lat": 4.185753,
+"lon": 72.773593,
+"osm_id": "way/19881924",
+"match": "wikidata"
+},
+{
+"name": "Feridhoo",
+"atoll": "Alifu Alifu",
+"lat": 4.051049,
+"lon": 72.725456,
+"osm_id": "way/137185225",
+"match": "wikidata"
+},
+{
+"name": "Himandhoo",
+"atoll": "Alifu Alifu",
+"lat": 3.920851,
+"lon": 72.744989,
+"osm_id": "way/19881962",
+"match": "wikidata"
+},
+{
+"name": "Maalhos",
+"atoll": "Alifu Alifu",
+"lat": 3.986312,
+"lon": 72.719051,
+"osm_id": "way/81459760",
+"match": "wikidata"
+},
+{
+"name": "Mathiveri",
+"atoll": "Alifu Alifu",
+"lat": 4.192073,
+"lon": 72.746051,
+"osm_id": "way/19882099",
+"match": "wikidata"
+},
+{
+"name": "Rasdhoo",
+"atoll": "Alifu Alifu",
+"lat": 4.262823,
+"lon": 72.991998,
+"osm_id": "node/4411417041",
+"match": "wikidata"
+},
+{
+"name": "Thoddoo",
+"atoll": "Alifu Alifu",
+"lat": 4.436828,
+"lon": 72.959067,
+"osm_id": "way/19882144",
+"match": "wikidata"
+},
+{
+"name": "Ukulhas",
+"atoll": "Alifu Alifu",
+"lat": 4.214878,
+"lon": 72.864127,
+"osm_id": "way/19882086",
+"match": "wikidata"
+},
+{
+"name": "Dhangethi",
+"atoll": "Alifu Dhaalu",
+"lat": 3.606881,
+"lon": 72.956164,
+"osm_id": "way/19881923",
+"match": "wikidata"
+},
+{
+"name": "Dhiddhoo",
+"atoll": "Alifu Dhaalu",
+"lat": 3.484765,
+"lon": 72.878913,
+"osm_id": "way/19881907",
+"match": "wikidata"
+},
+{
+"name": "Dhigurah",
+"atoll": "Alifu Dhaalu",
+"lat": 3.525176,
+"lon": 72.921667,
+"osm_id": "way/19882064",
+"match": "wikidata"
+},
+{
+"name": "Fenfushi",
+"atoll": "Alifu Dhaalu",
+"lat": 3.489297,
+"lon": 72.783478,
+"osm_id": "way/19882157",
+"match": "wikidata"
+},
+{
+"name": "Haggnaameedhoo",
+"atoll": "Alifu Dhaalu",
+"lat": 3.849358,
+"lon": 72.955361,
+"osm_id": "way/19881984",
+"match": "wikidata"
+},
+{
+"name": "Kunburudhoo",
+"atoll": "Alifu Dhaalu",
+"lat": 3.77558,
+"lon": 72.923747,
+"osm_id": "way/19882136",
+"match": "name"
+},
+{
+"name": "Maamingili",
+"atoll": "Alifu Dhaalu",
+"lat": 3.47584,
+"lon": 72.831206,
+"osm_id": "way/1319728540",
+"match": "wikidata"
+},
+{
+"name": "Mahibadhoo",
+"atoll": "Alifu Dhaalu",
+"lat": 3.757201,
+"lon": 72.969612,
+"osm_id": "node/4411424709",
+"match": "wikidata"
+},
+{
+"name": "Mandhoo",
+"atoll": "Alifu Dhaalu",
+"lat": 3.698262,
+"lon": 72.710104,
+"osm_id": "way/19881991",
+"match": "wikidata"
+},
+{
+"name": "Omadhoo",
+"atoll": "Alifu Dhaalu",
+"lat": 3.791639,
+"lon": 72.961957,
+"osm_id": "way/19881906",
+"match": "wikidata"
+},
+{
+"name": "Felidhoo",
+"atoll": "Vaavu",
+"lat": 3.471979,
+"lon": 73.547013,
+"osm_id": "way/19882109",
+"match": "wikidata"
+},
+{
+"name": "Fulidhoo",
+"atoll": "Vaavu",
+"lat": 3.680298,
+"lon": 73.416048,
+"osm_id": "way/19882002",
+"match": "wikidata"
+},
+{
+"name": "Keyodhoo",
+"atoll": "Vaavu",
+"lat": 3.462104,
+"lon": 73.550279,
+"osm_id": "way/19882195",
+"match": "wikidata"
+},
+{
+"name": "Rakeedhoo",
+"atoll": "Vaavu",
+"lat": 3.314948,
+"lon": 73.470003,
+"osm_id": "way/19881971",
+"match": "wikidata"
+},
+{
+"name": "Thinadhoo",
+"atoll": "Vaavu",
+"lat": 3.487819,
+"lon": 73.538061,
+"osm_id": "way/19882098",
+"match": "wikidata"
+},
+{
+"name": "Mulak",
+"atoll": "Meemu",
+"lat": 2.946337,
+"lon": 73.584194,
+"osm_id": "way/19882835",
+"match": "wikidata"
+},
+{
+"name": "Maduvvaree",
+"atoll": "Meemu",
+"lat": 3.104625,
+"lon": 73.571258,
+"osm_id": "way/19882048",
+"match": "wikidata"
+},
+{
+"name": "Dhiggaru",
+"atoll": "Meemu",
+"lat": 3.113841,
+"lon": 73.561931,
+"osm_id": "way/306538688",
+"match": "name"
+},
+{
+"name": "Kolhufushi",
+"atoll": "Meemu",
+"lat": 2.780823,
+"lon": 73.424335,
+"osm_id": "way/19882920",
+"match": "wikidata"
+},
+{
+"name": "Muli",
+"atoll": "Meemu",
+"lat": 2.914478,
+"lon": 73.581096,
+"osm_id": "way/19883183",
+"match": "wikidata"
+},
+{
+"name": "Naalaafushi",
+"atoll": "Meemu",
+"lat": 2.895938,
+"lon": 73.577223,
+"osm_id": "way/19882979",
+"match": "wikidata"
+},
+{
+"name": "Raimmandhoo",
+"atoll": "Meemu",
+"lat": 3.08896,
+"lon": 73.639167,
+"osm_id": "way/19882010",
+"match": "wikidata"
+},
+{
+"name": "Veyvah",
+"atoll": "Meemu",
+"lat": 2.956399,
+"lon": 73.599793,
+"osm_id": "way/19882951",
+"match": "wikidata"
+},
+{
+"name": "Bileddhoo",
+"atoll": "Faafu",
+"lat": 3.118437,
+"lon": 72.984362,
+"osm_id": "way/19881918",
+"match": "wikidata"
+},
+{
+"name": "Dharanboodhoo",
+"atoll": "Faafu",
+"lat": 3.063083,
+"lon": 72.925306,
+"osm_id": "way/19882110",
+"match": "wikidata"
+},
+{
+"name": "Feeali",
+"atoll": "Faafu",
+"lat": 3.27,
+"lon": 73.001514,
+"osm_id": "way/19882185",
+"match": "wikidata"
+},
+{
+"name": "Magoodhoo",
+"atoll": "Faafu",
+"lat": 3.077717,
+"lon": 72.957955,
+"osm_id": "way/19882019",
+"match": "wikidata"
+},
+{
+"name": "Nilandhoo",
+"atoll": "Faafu",
+"lat": 3.056122,
+"lon": 72.889895,
+"osm_id": "node/4411437538",
+"match": "wikidata"
+},
+{
+"name": "Bandidhoo",
+"atoll": "Dhaalu",
+"lat": 2.936828,
+"lon": 72.990468,
+"osm_id": "way/19882764",
+"match": "wikidata"
+},
+{
+"name": "Hulhudheli",
+"atoll": "Dhaalu",
+"lat": 2.858377,
+"lon": 72.846687,
+"osm_id": "way/19882782",
+"match": "wikidata"
+},
+{
+"name": "Kudahuvadhoo",
+"atoll": "Dhaalu",
+"lat": 2.671209,
+"lon": 72.893846,
+"osm_id": "node/4411431929",
+"match": "wikidata"
+},
+{
+"name": "Maaenboodhoo",
+"atoll": "Dhaalu",
+"lat": 2.695741,
+"lon": 72.96342,
+"osm_id": "way/19882844",
+"match": "wikidata"
+},
+{
+"name": "Meedhoo",
+"atoll": "Dhaalu",
+"lat": 2.998396,
+"lon": 73.006406,
+"osm_id": "way/19882773",
+"match": "wikidata"
+},
+{
+"name": "Rinbudhoo",
+"atoll": "Dhaalu",
+"lat": 2.9245,
+"lon": 72.895363,
+"osm_id": "way/19882756",
+"match": "wikidata"
+},
+{
+"name": "Vaanee",
+"atoll": "Dhaalu",
+"lat": 2.725426,
+"lon": 73.002831,
+"osm_id": "way/19882891",
+"match": "wikidata"
+},
+{
+"name": "Burunee",
+"atoll": "Thaa",
+"lat": 2.55874,
+"lon": 73.106001,
+"osm_id": "way/19883150",
+"match": "wikidata"
+},
+{
+"name": "Vilufushi",
+"atoll": "Thaa",
+"lat": 2.502796,
+"lon": 73.308219,
+"osm_id": "way/19883216",
+"match": "wikidata"
+},
+{
+"name": "Madifushi",
+"atoll": "Thaa",
+"lat": 2.35722,
+"lon": 73.354475,
+"osm_id": "way/19883193",
+"match": "wikidata"
+},
+{
+"name": "Dhiyamingili",
+"atoll": "Thaa",
+"lat": 2.340148,
+"lon": 73.336892,
+"osm_id": "way/19883186",
+"match": "wikidata"
+},
+{
+"name": "Guraidhoo",
+"atoll": "Thaa",
+"lat": 2.325049,
+"lon": 73.319439,
+"osm_id": "way/19883076",
+"match": "wikidata"
+},
+{
+"name": "Gaadhiffushi",
+"atoll": "Thaa",
+"lat": 2.252995,
+"lon": 73.212568,
+"osm_id": "way/19882811",
+"match": "wikidata"
+},
+{
+"name": "Thimarafushi",
+"atoll": "Thaa",
+"lat": 2.209331,
+"lon": 73.148931,
+"osm_id": "way/19882771",
+"match": "wikidata"
+},
+{
+"name": "Veymandoo",
+"atoll": "Thaa",
+"lat": 2.188013,
+"lon": 73.095082,
+"osm_id": "node/2352761730",
+"match": "wikidata"
+},
+{
+"name": "Kinbidhoo",
+"atoll": "Thaa",
+"lat": 2.169521,
+"lon": 73.067407,
+"osm_id": "way/19882905",
+"match": "wikidata"
+},
+{
+"name": "Omadhoo",
+"atoll": "Thaa",
+"lat": 2.167771,
+"lon": 73.023807,
+"osm_id": "way/19883085",
+"match": "wikidata"
+},
+{
+"name": "Hirilandhoo",
+"atoll": "Thaa",
+"lat": 2.269696,
+"lon": 72.932673,
+"osm_id": "way/19883140",
+"match": "wikidata"
+},
+{
+"name": "Kandoodhoo",
+"atoll": "Thaa",
+"lat": 2.320629,
+"lon": 72.916782,
+"osm_id": "way/19883089",
+"match": "wikidata"
+},
+{
+"name": "Vandhoo",
+"atoll": "Thaa",
+"lat": 2.291775,
+"lon": 72.941925,
+"osm_id": "way/19883061",
+"match": "wikidata"
+},
+{
+"name": "Dhanbidhoo",
+"atoll": "Laamu",
+"lat": 2.093772,
+"lon": 73.544376,
+"osm_id": "way/19882971",
+"match": "wikidata"
+},
+{
+"name": "Fonadhoo",
+"atoll": "Laamu",
+"lat": 1.83332,
+"lon": 73.502556,
+"osm_id": "node/4411480841",
+"match": "wikidata"
+},
+{
+"name": "Gan",
+"atoll": "Laamu",
+"lat": 1.906763,
+"lon": 73.536566,
+"osm_id": "way/19882848",
+"match": "wikidata"
+},
+{
+"name": "Hithadhoo",
+"atoll": "Laamu",
+"lat": 1.796588,
+"lon": 73.387981,
+"osm_id": "way/19883161",
+"match": "wikidata"
+},
+{
+"name": "Isdhoo",
+"atoll": "Laamu",
+"lat": 2.119098,
+"lon": 73.568456,
+"osm_id": "way/19882790",
+"match": "wikidata"
+},
+{
+"name": "Kunahandhoo",
+"atoll": "Laamu",
+"lat": 1.783919,
+"lon": 73.368328,
+"osm_id": "way/19882929",
+"match": "wikidata"
+},
+{
+"name": "Maabaidhoo",
+"atoll": "Laamu",
+"lat": 2.02962,
+"lon": 73.53276,
+"osm_id": "way/19883185",
+"match": "wikidata"
+},
+{
+"name": "Maamendhoo",
+"atoll": "Laamu",
+"lat": 1.818094,
+"lon": 73.389966,
+"osm_id": "way/19882961",
+"match": "wikidata"
+},
+{
+"name": "Maavah",
+"atoll": "Laamu",
+"lat": 1.885881,
+"lon": 73.243399,
+"osm_id": "way/19883070",
+"match": "wikidata"
+},
+{
+"name": "Mundoo",
+"atoll": "Laamu",
+"lat": 2.011178,
+"lon": 73.533839,
+"osm_id": "way/19882822",
+"match": "wikidata"
+},
+{
+"name": "Dhaandhoo",
+"atoll": "Gaafu Alifu",
+"lat": 0.620962,
+"lon": 73.460929,
+"osm_id": "way/388502775",
+"match": "wikidata"
+},
+{
+"name": "Dhevvadhoo",
+"atoll": "Gaafu Alifu",
+"lat": 0.556809,
+"lon": 73.242126,
+"osm_id": "way/19932369",
+"match": "wikidata"
+},
+{
+"name": "Gemanafushi",
+"atoll": "Gaafu Alifu",
+"lat": 0.442264,
+"lon": 73.568549,
+"osm_id": "way/19932287",
+"match": "wikidata"
+},
+{
+"name": "Kanduhulhudhoo",
+"atoll": "Gaafu Alifu",
+"lat": 0.351553,
+"lon": 73.539926,
+"osm_id": "way/19932545",
+"match": "wikidata"
+},
+{
+"name": "Kolamaafushi",
+"atoll": "Gaafu Alifu",
+"lat": 0.837195,
+"lon": 73.1849,
+"osm_id": "way/19932420",
+"match": "wikidata"
+},
+{
+"name": "Kondey",
+"atoll": "Gaafu Alifu",
+"lat": 0.499613,
+"lon": 73.549333,
+"osm_id": "way/19932525",
+"match": "wikidata"
+},
+{
+"name": "Maamendhoo",
+"atoll": "Gaafu Alifu",
+"lat": 0.713239,
+"lon": 73.438691,
+"osm_id": "way/976103999",
+"match": "wikidata"
+},
+{
+"name": "Nilandhoo",
+"atoll": "Gaafu Alifu",
+"lat": 0.636561,
+"lon": 73.445993,
+"osm_id": "way/19932414",
+"match": "wikidata"
+},
+{
+"name": "Villingili",
+"atoll": "Gaafu Alifu",
+"lat": 0.756034,
+"lon": 73.434624,
+"osm_id": "way/19932560",
+"match": "wikidata"
+},
+{
+"name": "Fares-Maathodaa",
+"atoll": "Gaafu Dhaalu",
+"lat": 0.199002,
+"lon": 73.187199,
+"osm_id": "way/19932422",
+"match": "wikidata"
+},
+{
+"name": "Fiyoaree",
+"atoll": "Gaafu Dhaalu",
+"lat": 0.221138,
+"lon": 73.136616,
+"osm_id": "way/19932249",
+"match": "wikidata"
+},
+{
+"name": "Gadhdhoo",
+"atoll": "Gaafu Dhaalu",
+"lat": 0.290252,
+"lon": 73.458328,
+"osm_id": "way/19932432",
+"match": "wikidata"
+},
+{
+"name": "Hoandeddhoo",
+"atoll": "Gaafu Dhaalu",
+"lat": 0.44419,
+"lon": 73.005016,
+"osm_id": "way/19932283",
+"match": "wikidata"
+},
+{
+"name": "Madaveli",
+"atoll": "Gaafu Dhaalu",
+"lat": 0.459017,
+"lon": 72.999149,
+"osm_id": "way/19932554",
+"match": "wikidata"
+},
+{
+"name": "Nadellaa",
+"atoll": "Gaafu Dhaalu",
+"lat": 0.294077,
+"lon": 73.040963,
+"osm_id": "way/19932236",
+"match": "wikidata"
+},
+{
+"name": "Rathafandhoo",
+"atoll": "Gaafu Dhaalu",
+"lat": 0.252872,
+"lon": 73.104681,
+"osm_id": "way/19932356",
+"match": "wikidata"
+},
+{
+"name": "Thinadhoo",
+"atoll": "Gaafu Dhaalu",
+"lat": 0.530351,
+"lon": 72.996587,
+"osm_id": "node/9554881153",
+"match": "wikidata"
+},
+{
+"name": "Vaadhoo",
+"atoll": "Gaafu Dhaalu",
+"lat": 0.227315,
+"lon": 73.273764,
+"osm_id": "way/19932304",
+"match": "wikidata"
+},
+{
+"name": "Fuvahmulah",
+"atoll": "Fuvahmulah",
+"lat": -0.300525,
+"lon": 73.425499,
+"osm_id": "node/4411457098",
+"match": "wikidata"
+},
+{
+"name": "Hithadhoo",
+"atoll": "Addu",
+"lat": -0.606189,
+"lon": 73.087961,
+"osm_id": "node/4016221909",
+"match": "wikidata"
+},
+{
+"name": "Maradhoo",
+"atoll": "Addu",
+"lat": -0.662402,
+"lon": 73.118414,
+"osm_id": "node/12960735869",
+"match": "osm-feature-fallback"
+},
+{
+"name": "Maradhoo-Feydhoo",
+"atoll": "Addu",
+"lat": -0.67331,
+"lon": 73.125814,
+"osm_id": "node/4016221950",
+"match": "osm-feature-fallback"
+},
+{
+"name": "Feydhoo",
+"atoll": "Addu",
+"lat": -0.680917,
+"lon": 73.136209,
+"osm_id": "way/555723538",
+"match": "osm-feature-fallback"
+},
+{
+"name": "Hulhudhoo (Addu)",
+"atoll": "Addu",
+"lat": -0.598709,
+"lon": 73.224181,
+"osm_id": "way/744604411",
+"match": "osm-feature-fallback"
+},
+{
+"name": "Meedhoo (Addu)",
+"atoll": "Addu",
+"lat": -0.58331,
+"lon": 73.22474,
+"osm_id": "node/5161434679",
+"match": "osm-feature-fallback"
+}
+]

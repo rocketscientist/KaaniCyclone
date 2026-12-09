@@ -1,0 +1,12 @@
+node_modules
+data
+web/dist
+.git
+.gstack
+.claude
+.env
+design
+docs
+tasks
+*.md
+*.PNG

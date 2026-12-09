@@ -1,0 +1,30 @@
+{
+  "name": "maldives-storm-safety",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=26 <27"
+  },
+  "scripts": {
+    "dev": "node --watch server/src/main.ts",
+    "start": "node server/src/main.ts",
+    "build": "tsc -p web/tsconfig.json",
+    "lint": "eslint .",
+    "typecheck": "tsc -p tsconfig.json && tsc -p web/tsconfig.json --noEmit",
+    "test": "node --test \"server/test/**/*.test.ts\"",
+    "check": "npm run lint && npm run typecheck && npm test"
+  },
+  "dependencies": {
+    "express": "5.3.0",
+    "express-rate-limit": "8.7.5",
+    "helmet": "9.0.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/express": "5.0.6",
+    "@types/node": "26.6.11",
+    "eslint": "10.16.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.75.0"
+  }
+}

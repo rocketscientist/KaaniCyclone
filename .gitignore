@@ -1,0 +1,14 @@
+node_modules/
+data/
+web/dist/
+.env
+
+# Local working notes, prompts and design exports: not part of the app.
+CLAUDE.md
+CLAUDE_DESIGN_PROMPT.md
+.claude/
+docs/
+tasks/
+design/
+IMG_5144.PNG
+.gstack/

@@ -1,0 +1,1008 @@
+// Owner app. Phones (under 1100 px) get one screen at a time: My places, all islands, island,
+// analysis. Desktops get the design's web pages: a header and an island sidebar beside either all
+// islands or one island. Updates arrive over a server-sent event stream; each refetches the screen.
+import { Chart } from './chart.ts';
+import { matrix, matrixLegend, sinceSummary, allIslandsAnswer, changedSince } from './matrix.ts';
+import { stormPathMap, stormPathSummary, stormPathLegend, islandsMap } from './maps.ts';
+import {
+  el, s, api, ApiError, H, when, hhmm, dayPart, dayShort, dayLong, dayDate, num, max, ago, cap, catClass, catName, alertBadge, impactChip, staleSources,
+  LEVEL_NAMES, LEVEL_MEANING, LEVEL_MMS, MMS_RANK,
+  type IslandData, type Level, type OverviewData, type MapStorm, type Score, type Ages, type IslandSummary, type StormView, type LevelReason, type Hazard,
+} from './lib.ts';
+
+const root = document.getElementById('app')!;
+let version = 0;
+let render: () => Promise<void> = async () => {};
+const prefs = { allSources: false, rows: 'severe' as 'severe' | 'changed' | 'all', showAll: false, mapHour: -1 };
+// Size observers of the screen on show; disconnected before the next screen is drawn.
+let observers: ResizeObserver[] = [];
+function onResize(target: Element, fn: () => void) {
+  const o = new ResizeObserver(fn);
+  o.observe(target);
+  observers.push(o);
+}
+
+// ------------------------------------------------------------------ routing
+function go(path: string) {
+  history.pushState(null, '', path);
+  void route();
+}
+window.addEventListener('popstate', () => void route());
+document.addEventListener('click', (e) => {
+  const a = (e.target as Element).closest('a[data-nav]');
+  if (!a || e.metaKey || e.ctrlKey) return;
+  e.preventDefault();
+  go(a.getAttribute('href') ?? '/');
+});
+
+// Layout follows screen width, not the device: rotating or resizing switches live.
+const wide = matchMedia('(min-width: 1100px)');
+wide.addEventListener('change', () => void route(false));
+
+function pick() {
+  const m = /^\/(island|analysis)\/([a-z0-9-]{1,64})$/.exec(location.pathname);
+  if (m) {
+    const id = m[2]!;
+    render = wide.matches ? () => deskIsland(id) : m[1] === 'island' ? () => islandScreen(id) : () => analysisScreen(id);
+  } else render = wide.matches ? deskAll : location.pathname === '/all' ? allScreen : placesScreen;
+  return m;
+}
+
+async function route(top = true) {
+  const m = pick();
+  if (top) window.scrollTo(0, 0);
+  await show();
+  if (wide.matches && m?.[1] === 'analysis') document.getElementById('analysis')?.scrollIntoView();
+}
+
+async function show() {
+  for (const o of observers) o.disconnect();
+  observers = [];
+  try {
+    await render();
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401) return loginScreen();
+    root.replaceChildren(el('main', { class: 'page' }, el('p', { class: 'empty' }, e instanceof ApiError ? e.message : 'Could not load. Check the connection; this page retries when new data arrives.')));
+  }
+}
+
+// ------------------------------------------------------------------ data
+async function loadHome() {
+  const [o, st, pl] = await Promise.all([api<OverviewData>('/api/overview'), api<{ storms: MapStorm[] }>('/api/storms'), api<{ places: { id: string; label: string }[] }>('/api/islands')]);
+  version = o.version;
+  const isl = o.overview.islands;
+  // My places, in the owner's order; the label shows only when it says more than the island name.
+  const mine = new Map<string, string | null>();
+  for (const p of pl.places) {
+    const r = isl.find((x) => x.id === p.id);
+    if (r) mine.set(r.id, p.label && p.label !== r.name ? p.label : null);
+  }
+  return { o, storms: st.storms, isl, mine };
+}
+type Home = Awaited<ReturnType<typeof loadHome>>;
+
+// The island graph runs from midnight today; the analysis from when the storm formed.
+const islandData = (id: string, span: 'today' | 'storm') => api<IslandData>(`/api/island/${id}?span=${span}`);
+const MALDIVES = { lat: 3.2, lon: 73.2 };
+const stormName = (st: { name: string | null; id: string }) => (st.name ? cap(st.name.toLowerCase()) : st.id);
+/** The storm whose centre is nearest the Maldives now: the one the pages are about. */
+const mainStorm = (storms: MapStorm[]) =>
+  storms.filter((x) => x.track[0]).sort((a, b) => kmBetween(MALDIVES, a.track[0]!) - kmBetween(MALDIVES, b.track[0]!))[0] ?? null;
+const nearestStorm = (d: IslandData): StormView | undefined => [...d.storms].sort((a, b) => (a.closest?.km ?? 1e9) - (b.closest?.km ?? 1e9))[0];
+const worstFirst = (isl: IslandSummary[]) => [...isl].sort((a, b) => b.maxLevel - a.maxLevel || (a.worst?.start ?? Infinity) - (b.worst?.start ?? Infinity));
+const shiftH = (r: IslandSummary) => (r.worst && r.prevWorstStart ? Math.round((r.worst.start - r.prevWorstStart) / H) : 0);
+const window_ = (w: { start: number; end: number }) => `${dayShort(w.start)} ${hhmm(w.start)}–${hhmm(w.end + H)}`;
+
+function kmBetween(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
+  const r = Math.PI / 180;
+  const h = Math.sin(((b.lat - a.lat) * r) / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(((b.lon - a.lon) * r) / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(h));
+}
+
+// ------------------------------------------------------------------ shared blocks
+const newest = (a: Ages) => Math.max(a.models ?? 0, a.mms ?? 0, a.storms ?? 0) || null;
+const chevron = () => s('svg', { width: 7, height: 12, viewBox: '0 0 7 12', 'aria-hidden': 'true' }, s('path', { d: 'M1.5 1.5 L5.5 6 L1.5 10.5', class: 'chev3' }));
+const infoIcon = () =>
+  s('svg', { width: 18, height: 18, viewBox: '0 0 20 20', 'aria-hidden': 'true' }, s('circle', { cx: 10, cy: 10, r: 8.5, class: 'tint-stroke' }), s('path', { d: 'M10 9 V14', class: 'tint-stroke' }), s('circle', { cx: 10, cy: 6.2, r: 1.1, class: 'tint-fill' }));
+
+function staleBanner(ages: Ages): HTMLElement | null {
+  const stale = staleSources(ages);
+  return stale.length ? el('div', { class: 'stale', role: 'alert' }, `Out of date: ${stale.join(', ')} not updated in the last hour. What you see may have changed.`) : null;
+}
+
+/** Phone top bar: back link (or the app name), and either the All islands button or the data age. */
+function topbar(back: { href: string; label: string } | null, ages: Ages, allButton: boolean): (HTMLElement | null)[] {
+  const t = newest(ages);
+  const age = t ? `Updated ${hhmm(t)} · ${ago(t)}` : 'Waiting for first data';
+  const mapIcon = s('svg', { width: 16, height: 16, viewBox: '0 0 16 16', 'aria-hidden': 'true' }, s('path', { d: 'M1.5 3.5 L5.5 2 L10.5 3.5 L14.5 2 V12.5 L10.5 14 L5.5 12.5 L1.5 14 Z M5.5 2 V12.5 M10.5 3.5 V14', class: 'tint-stroke thin' }));
+  return [
+    staleBanner(ages),
+    el(
+      'div',
+      { class: 'topbar' },
+      back
+        ? el('a', { href: back.href, 'data-nav': true, class: 'back' }, s('svg', { width: 11, height: 18, viewBox: '0 0 11 18', 'aria-hidden': 'true' }, s('path', { d: 'M9 1.5 L2 9 L9 16.5', class: 'chev' })), back.label)
+        : el('span', { class: 'brand' }, 'Storm safety'),
+      allButton ? el('a', { href: '/all', 'data-nav': true, class: 'pill-btn' }, mapIcon, 'All islands') : el('span', { class: 'age' }, age),
+    ),
+    allButton ? el('p', { class: 'age below' }, age) : null,
+  ];
+}
+
+/** MMS chips: atolls under each level (an atoll counts at its highest), and when MMS issued them. */
+function alertsRow(isl: IslandSummary[], issued: number | null): HTMLElement {
+  const atolls = new Map<string, Level>();
+  for (const r of isl) {
+    const had = atolls.get(r.atoll);
+    if (r.mms && (!had || MMS_RANK[r.mms] > MMS_RANK[had])) atolls.set(r.atoll, r.mms);
+  }
+  const counts = new Map<Level, number>();
+  for (const lv of atolls.values()) counts.set(lv, (counts.get(lv) ?? 0) + 1);
+  const chips = [...counts]
+    .sort((x, y) => MMS_RANK[y[0]] - MMS_RANK[x[0]])
+    .map(([lv, n], k) => alertBadge(lv, k === 0 ? `${cap(lv)} alert · ${n} atoll${n > 1 ? 's' : ''}` : `${cap(lv)} · ${n}`));
+  return el('div', { class: 'alerts' }, ...(chips.length ? chips : [el('span', { class: 'mms-none' }, 'No MMS alert')]), issued ? el('span', { class: 'sub' }, `MMS, issued ${when(issued)}`) : null);
+}
+
+function impactLegend(): HTMLElement {
+  const more = el('button', { class: 'link' }, 'What do levels mean?');
+  more.addEventListener('click', () => impactSheet());
+  return el(
+    'div',
+    { class: 'legend' },
+    el('span', { class: 'legend-h' }, 'Impact level'),
+    ...[4, 3, 2, 1].map((k) => el('span', {}, impactChip(k), LEVEL_NAMES[k])),
+    el('span', {}, el('span', { class: 'impact-chip lv0 blank' }), LEVEL_NAMES[0]),
+    more,
+  );
+}
+
+function hazardText(r: IslandSummary): string {
+  if (!r.hazards.length) return 'no threshold exceeded';
+  const word = (h: Hazard) =>
+    h === 'storm' ? (r.maxLevel >= 4 ? 'storm-force wind' : 'inside the gale radius') : h === 'wind' || h === 'gust' ? (r.maxLevel >= 3 ? 'gale' : 'strong wind') : h === 'rain' ? 'heavy rain' : 'swell at high tide';
+  return [...new Set(r.hazards.map(word))].join(' and ');
+}
+
+/** "↑ was 2, changed 18:00 · 4 h later": only what changed. The MMS square already shows the alert. */
+function changeBits(r: IslandSummary): HTMLElement | null {
+  const bits: (string | HTMLElement)[] = [];
+  if (r.prevMaxLevel !== null && r.prevMaxLevel !== r.maxLevel) {
+    const up = r.maxLevel > r.prevMaxLevel;
+    bits.push(el('strong', { class: up ? 'worse' : 'better' }, `${up ? '↑' : '↓'} was ${r.prevMaxLevel}${r.asOf ? `, changed ${hhmm(r.asOf)}` : ''}`));
+  }
+  const sh = shiftH(r);
+  if (sh) bits.push(`${Math.abs(sh)} h ${sh > 0 ? 'later' : 'earlier'}`);
+  if (!bits.length) return null;
+  return el('span', { class: 'row-chg' }, ...bits.flatMap((b, k) => (k ? [' · ', b] : [b])));
+}
+
+function islandRow(r: IslandSummary, label: string | null, current?: string): HTMLElement {
+  return el(
+    'a',
+    { class: 'row', href: `/island/${r.id}`, 'data-nav': true, 'aria-current': r.id === current && 'page' },
+    impactChip(r.maxLevel),
+    el(
+      'span',
+      { class: 'grow' },
+      el('span', { class: 'name' }, r.name),
+      el('span', { class: 'sub row-sub' }, el('span', { class: `mms-sq mms-sq-${r.mms ?? 'none'}`, title: r.mms ? `MMS ${r.mms} alert` : 'No MMS alert' }), [r.atoll, label, hazardText(r)].filter(Boolean).join(' · ')),
+      changeBits(r),
+    ),
+    r.worst ? el('span', { class: r.maxLevel >= 3 ? 'win hot' : 'win' }, window_(r.worst)) : null,
+    chevron(),
+  );
+}
+
+function searchBox(onInput: (q: string) => void): HTMLElement {
+  const input = el('input', { id: 'isl-search', type: 'search', placeholder: 'Island or atoll', class: 'search' });
+  input.addEventListener('input', () => onInput(input.value.trim().toLowerCase()));
+  return el('div', { class: 'find' }, el('label', { for: 'isl-search' }, 'Find an island'), input);
+}
+
+/** Search, My places, and all islands worst first (12 until "Show all"). */
+function islandLists(h: Home, current?: string): HTMLElement[] {
+  const list = el('div', { class: 'list' });
+  const fill = (q = '') => {
+    const rows = q ? h.isl.filter((r) => r.name.toLowerCase().includes(q) || r.atoll.toLowerCase().includes(q)).slice(0, 60) : worstFirst(h.isl).slice(0, prefs.showAll ? undefined : 12);
+    list.replaceChildren(...(rows.length ? rows.map((r) => islandRow(r, h.mine.get(r.id) ?? null, current)) : [el('p', { class: 'empty' }, 'No island or atoll by that name.')]));
+  };
+  fill();
+  const more = el('button', { class: 'link big' }, prefs.showAll ? 'Show fewer' : `Show all ${h.isl.length} islands`);
+  more.addEventListener('click', () => {
+    prefs.showAll = !prefs.showAll;
+    void show();
+  });
+  const mine = [...h.mine.keys()].map((id) => h.isl.find((r) => r.id === id)).filter((r): r is IslandSummary => !!r);
+  return [
+    searchBox(fill),
+    mine.length ? el('section', { class: 'side-sec' }, el('h2', {}, 'My places'), el('div', { class: 'list' }, ...mine.map((r) => islandRow(r, h.mine.get(r.id) ?? null, current)))) : null,
+    el('section', { class: 'side-sec' }, el('h2', {}, 'All islands, worst first'), list, more),
+  ].filter((x): x is HTMLElement => !!x);
+}
+
+// ------------------------------------------------------------------ island blocks
+function mmsLine(d: IslandData): HTMLElement {
+  const a = d.topAlert;
+  if (!a) return el('div', { class: 'mms-row' }, el('span', { class: 'mms-none' }, 'No MMS alert'), el('span', { class: 'sub' }, `in force for ${d.island.atoll} · checked ${ago(d.ages.mms)}`));
+  const span = a.expires ? `${when(a.onset ?? a.sent)} to ${when(a.expires)}` : `from ${when(a.onset ?? a.sent)}`;
+  return el('div', { class: 'mms-row' }, alertBadge(a.level), el('span', { class: 'sub' }, `MMS · ${d.island.atoll} · ${span}`));
+}
+
+/** One sentence answering "what is coming and when". Never says "safe". */
+function headline(d: IslandData): string {
+  const w = d.impact.worst;
+  if (!w) return 'No threshold exceeded in the current forecast.';
+  const by = new Set(d.impact.reason?.by ?? []);
+  const lv = d.impact.maxLevel;
+  const parts: string[] = [];
+  if (by.has('storm')) parts.push(lv >= 4 ? 'storm-force wind' : 'the storm’s gale');
+  else if (by.has('wind') || by.has('gust')) parts.push(lv >= 3 ? 'gale' : 'strong wind');
+  const i = d.times.indexOf(w.start);
+  const j = d.times.indexOf(w.end);
+  if (by.has('rain') || d.blend.rain.median.slice(i, j + 1).some((v) => v !== null && v >= 10)) parts.push('heavy rain');
+  if (by.has('sea')) parts.push('long swell at high tide');
+  const what = parts.length ? parts.join(' and ') : `impact level ${lv}`;
+  const peak = d.issues[0]?.peakWind;
+  const inside = peak && peak.t >= w.start && peak.t <= w.end + H ? peak.t : null;
+  return `${cap(what)} on ${dayPart(inside ?? w.start)}, worst ${inside ? `around ${hhmm(inside)}` : `from ${hhmm(w.start)}`}.`;
+}
+
+function heading(d: IslandData, size: 'big' | ''): HTMLElement {
+  const sw = el('button', { class: 'switch', 'aria-label': 'Change island' }, `${d.island.name} · ${d.island.atoll}`, s('svg', { width: 12, height: 8, viewBox: '0 0 12 8', 'aria-hidden': 'true' }, s('path', { d: 'M1.5 1.5 L6 6 L10.5 1.5', class: 'chev' })));
+  sw.addEventListener('click', () => go(wide.matches ? '/' : '/all'));
+  return el('div', { class: `heading ${size}` }, sw, el('h1', {}, headline(d)));
+}
+
+const MPH = 0.621371;
+/** WMO Beaufort land descriptions, by the wind's km/h. */
+function beaufort(kmh: number): string {
+  if (kmh >= 118) return 'hurricane force on the Beaufort scale: devastation';
+  if (kmh >= 103) return 'a violent storm on the Beaufort scale: widespread damage';
+  if (kmh >= 89) return 'a storm on the Beaufort scale: trees uprooted, considerable damage';
+  if (kmh >= 75) return 'a strong gale on the Beaufort scale: roofs and chimneys damaged';
+  if (kmh >= 62) return 'a gale on the Beaufort scale: branches break and walking is hard';
+  if (kmh >= 50) return 'near gale on the Beaufort scale: whole trees move, walking into the wind is hard';
+  if (kmh >= 39) return 'a strong breeze on the Beaufort scale: large branches move';
+  if (kmh >= 29) return 'a fresh breeze on the Beaufort scale: small trees sway';
+  return 'a moderate breeze or less on the Beaufort scale';
+}
+
+/** What reached the level, in words: the hazard that set it, with its numbers. */
+function hazardPhrase(k: Hazard, r: LevelReason): string {
+  switch (k) {
+    case 'wind':
+      return `wind averages ${num(r.wind3h)} km/h over 3 hours (${num(r.wind1h)} km/h over the hour)`;
+    case 'gust':
+      return `gusts reach ${num(r.gust)} km/h`;
+    case 'rain':
+      return `rain reaches ${num(r.rain1h)} mm in an hour and ${num(r.rain6h)} mm in 6 hours`;
+    case 'sea':
+      return 'long swell arrives at high tide';
+    case 'storm':
+      return r.levels.storm >= 4 ? 'the island is inside the storm’s 50-knot wind radius' : 'the island is inside the storm’s gale radius';
+  }
+}
+
+function impactDetail(d: IslandData): string {
+  const r = d.impact.reason;
+  if (!r) return 'No wind, rain or sea threshold is crossed in the current forecast.';
+  const k = r.by[0];
+  const mms = (lv: number) => (LEVEL_MMS[lv] ? `, the MMS ${LEVEL_MMS[lv]} level` : '');
+  if (k === 'wind' && r.wind3h !== null) return `Wind averages ${r.wind3h} km/h (${Math.round(r.wind3h * MPH)} mph) over 3 hours${mms(r.levels.wind)}. That is ${beaufort(Math.max(r.wind3h, r.wind1h ?? 0))}.`;
+  if (k === 'gust') return `Gusts reach ${num(r.gust)} km/h${mms(r.levels.gust)}.`;
+  if (k === 'rain') return `Rain reaches ${num(r.rain6h)} mm in 6 hours${mms(r.levels.rain)}.`;
+  if (k === 'sea') return 'Long swell arrives at high tide: minor swell impact.';
+  return `${d.island.name} is inside the storm’s ${r.levels.storm >= 4 ? '50-knot wind radius' : 'gale radius'}.`;
+}
+
+function impactMeter(d: IslandData): HTMLElement {
+  const lv = d.impact.maxLevel;
+  const info = el('button', { class: 'info', 'aria-label': 'What the impact level means' }, infoIcon());
+  info.addEventListener('click', () => impactSheet(d));
+  return el(
+    'div',
+    { class: 'impact' },
+    el('div', { class: 'impact-top' }, el('div', { class: 'segs', 'aria-hidden': 'true' }, ...[1, 2, 3, 4].map((k) => el('span', { class: k <= lv ? `seg lv${lv}` : 'seg' }))), el('span', { class: `impact-title lvtext${lv}` }, `Impact level ${lv} · ${LEVEL_NAMES[lv]}`), info),
+    el('p', { class: 'impact-body' }, el('strong', {}, `${LEVEL_MEANING[lv]}.`), ' ', impactDetail(d)),
+    el('p', { class: 'sub' }, 'Set with the MMS alert criteria, the same numbers MMS uses for its alerts. Names from CAP, wind effects from the WMO Beaufort scale.'),
+  );
+}
+
+type TagKind = 'worse' | 'better' | 'later' | 'cat' | 'alert';
+function tag(kind: TagKind, text: string, cls = ''): HTMLElement {
+  const clock = s('svg', { width: 10, height: 10, viewBox: '0 0 10 10', 'aria-hidden': 'true' }, s('circle', { cx: 5, cy: 5, r: 4.2, class: 'cur-stroke' }), s('path', { d: 'M5 2.6 V5 L6.6 6', class: 'cur-stroke' }));
+  return el('span', { class: `tag tag-${kind} ${cls}` }, kind === 'later' ? clock : null, text);
+}
+
+/** Sentences on what changed since the earlier forecast: facts only, never causes. */
+function changeSentences(d: IslandData): string[] {
+  const a = d.issues[0];
+  const b = d.issues[1];
+  const out: string[] = [];
+  const st = nearestStorm(d);
+  if (st) {
+    const ch = [...st.categoryChanges].reverse().find((c) => c.kind === 'observed' && (!b || c.t > b.asOf));
+    if (ch) out.push(`${st.agency} ${categoryUp(st, ch.from, ch.to) ? 'upgraded' : 'downgraded'} ${stormName(st)} to ${ch.to} at ${when(ch.t)}.`);
+  }
+  if (a && b) {
+    const sh = a.worstStart && b.worstStart ? Math.round((a.worstStart - b.worstStart) / H) : 0;
+    if (sh) out.push(`The worst at ${d.island.name} now starts about ${Math.abs(sh)} hours ${sh > 0 ? 'later' : 'earlier'}.`);
+    if (a.maxLevel !== b.maxLevel) out.push(`Impact level ${a.maxLevel > b.maxLevel ? 'rose' : 'fell'} from ${b.maxLevel} to ${a.maxLevel}.`);
+  }
+  return out;
+}
+
+function categoryUp(st: StormView, from: string, to: string): boolean {
+  const i = (n: string) => st.scale.findIndex((c) => c.name === n);
+  return i(to) > i(from);
+}
+
+function updateCard(d: IslandData): HTMLElement {
+  const a = d.issues[0];
+  const b = d.issues[1];
+  const st = nearestStorm(d);
+  const rows: [string, string, HTMLElement | null][] = [];
+  if (st) {
+    const ch = [...st.categoryChanges].reverse().find((c) => c.kind === 'observed' && (!b || c.t > b.asOf));
+    rows.push(['Storm', `${st.now.category?.name ?? '–'}${st.now.windKmh ? `, ${st.now.windKmh} km/h` : ''}`, ch ? tag('cat', `${categoryUp(st, ch.from, ch.to) ? '↑' : '↓'} was ${ch.from}`, catClass(st.agency, ch.toCode)) : null]);
+  }
+  const w = d.impact.worst;
+  if (w) {
+    const sh = a?.worstStart && b?.worstStart ? Math.round((a.worstStart - b.worstStart) / H) : 0;
+    rows.push([`Worst at ${d.island.name}`, window_(w), sh ? tag('later', `${Math.abs(sh)} h ${sh > 0 ? 'later' : 'earlier'}`) : null]);
+  }
+  if (a?.peakWind) {
+    const dv = b?.peakWind ? Math.round(a.peakWind.v - b.peakWind.v) : 0;
+    const g = d.blend.gust.median[d.times.indexOf(a.peakWind.t)];
+    rows.push(['Peak wind', `${Math.round(a.peakWind.v)} km/h${g ? `, gusts ${Math.round(g)}` : ''}`, dv ? tag(dv > 0 ? 'worse' : 'better', `${dv > 0 ? '↑' : '↓'} ${Math.abs(dv)} km/h`) : null]);
+  }
+  if (a && a.rain24Peak !== null) {
+    const dr = b?.rain24Peak != null ? a.rain24Peak - b.rain24Peak : 0;
+    rows.push(['24 h rain', `${a.rain24Peak} mm`, dr ? tag(dr > 0 ? 'worse' : 'better', `${dr > 0 ? '↑' : '↓'} ${Math.abs(dr)} mm`) : null]);
+  }
+  const al = d.topAlert;
+  const prev = d.prevAlert;
+  let alTag: HTMLElement | null = null;
+  if (b && (al?.level ?? null) !== prev) {
+    const up = (al ? MMS_RANK[al.level] : 0) > (prev ? MMS_RANK[prev] : 0);
+    alTag = al ? tag('alert', `${up ? '↑' : '↓'} was ${prev ?? 'none'}`, `alert-${al.level}`) : tag('better', `↓ was ${prev}`);
+  }
+  rows.push(['MMS alert', al ? `${cap(al.level)}${al.expires ? `, to ${when(al.expires)}` : ''}` : 'None in force', alTag]);
+  const said = changeSentences(d);
+  const body = said.join(' ') || (b ? `No important change since the ${when(b.asOf)} forecast.` : 'This is the first forecast held for this island, so there is nothing to compare yet.');
+  return el(
+    'section',
+    { class: 'card update', 'aria-label': 'Forecast update' },
+    el('div', { class: 'card-head' }, el('h2', {}, st ? `Cyclone ${stormName(st)} update` : 'Forecast update'), b ? el('span', { class: 'sub' }, `what changed since ${when(b.asOf)}`) : null),
+    el('p', { class: 'body' }, body),
+    el('div', { class: 'upd-rows' }, ...rows.map(([lab, val, t]) => el('div', { class: 'upd-row' }, el('span', { class: 'lab' }, lab), el('span', { class: 'val' }, el('strong', {}, val), t)))),
+    el('p', { class: 'foot' }, 'MMS closest approach and peak wind: ', el('span', { class: 'pending' }, 'not read by this app yet')),
+  );
+}
+
+function stormRows(d: IslandData): HTMLElement[] {
+  return [...d.storms]
+    .sort((a, b) => (a.closest?.km ?? 1e9) - (b.closest?.km ?? 1e9))
+    .map((st) => {
+      const line = (lab: string, code: string | null | undefined, val: string, sub: string) =>
+        el('div', { class: 'storm-line' }, el('span', { class: `cat-chip ${catClass(st.agency, code)}` }), el('div', {}, el('div', { class: 'cap' }, lab), el('div', { class: 'val' }, val, ' ', el('span', { class: 'sub' }, sub))));
+      const c = st.closest;
+      const info = el('button', { class: 'info', 'aria-label': 'Storm categories' }, infoIcon());
+      info.addEventListener('click', categorySheet);
+      return el(
+        'div',
+        { class: 'storm-row' },
+        el(
+          'div',
+          { class: 'grow' },
+          el('p', { class: 'label' }, `Cyclone ${stormName(st)}`),
+          line(`Now · ${st.agency}, ${when(st.advisory.baseTime)} · ${st.now.distanceKm} km ${st.now.bearingFromPlace}`, st.now.category?.code, st.now.category?.name ?? '–', st.now.windKmh ? `${st.now.windKmh} km/h` : ''),
+          c && c.t > st.advisory.baseTime + 3 * H ? line(`At closest approach · ${when(c.t)}, ${c.km} km ${c.direction}`, c.category?.code, c.category?.name ?? '–', c.windKmh ? `${c.windKmh} km/h` : '') : null,
+          st.motion ? el('p', { class: 'sub' }, `Moving ${st.motion.toward} at ${st.motion.kmh} km/h. ${st.agency} uses ${st.windAvgMin}-minute winds.`) : null,
+        ),
+        info,
+      );
+    });
+}
+
+function figures(d: IslandData): HTMLElement {
+  const b = d.blend;
+  const from = Math.max(0, d.times.findIndex((t) => t >= d.generatedAt - H));
+  const win = (a: (number | null)[], thr: number) => {
+    const i = a.findIndex((v, k) => k >= from && v !== null && v >= thr);
+    if (i < 0) return null;
+    let j = i;
+    while (j + 1 < a.length && (a[j + 1] ?? 0) >= thr) j++;
+    return { a: d.times[i]!, b: d.times[j]! + H, end: j + 1 >= a.length };
+  };
+  const pk = (a: (number | null)[]) => {
+    let k = -1;
+    for (let i = from; i < a.length; i++) if (a[i] !== null && (k < 0 || a[i]! > a[k]!)) k = i;
+    return k;
+  };
+  const cells: [string, string, string, boolean][] = [];
+  const gale = win(b.wind.median, 63);
+  cells.push(['Gale-force wind', gale ? when(gale.a) : 'Not forecast', gale ? `≥ 63 km/h until ${gale.end ? 'beyond this forecast' : when(gale.b)}` : `chance peaks at ${Math.round(100 * (max(b.wind.chance63.slice(from)) ?? 0))}%`, !!gale]);
+  const pw = pk(b.wind.median);
+  cells.push(['Peak wind', pw >= 0 ? `${num(b.wind.median[pw])} km/h` : '–', pw >= 0 ? `gusts ${num(b.gust.median[pw])} · ${when(d.times[pw]!)}` : '', pw >= 0 && (b.wind.median[pw] ?? 0) >= 50]);
+  const heavy = win(b.rain.median, 10);
+  const r24 = max(b.rain.rolling24.slice(from));
+  const pr = pk(b.rain.median);
+  cells.push(['Heavy rain', heavy ? `${when(heavy.a)}–${hhmm(heavy.b)}` : 'Not forecast', `peak ${num(pr >= 0 ? b.rain.median[pr] : null, 1)} mm/h · ${num(r24)} mm in 24 h`, !!heavy]);
+  const swell = win(b.swellFlood, 1);
+  const sp = pk(b.waves.swellH);
+  cells.push(['Swell at high tide', swell ? when(swell.a) : 'Not forecast', sp >= 0 ? `swell up to ${num(b.waves.swellH[sp], 1)} m, ${num(b.waves.swellT[sp])} s` : 'no wave forecast', !!swell]);
+  const boats = win(b.boats, 1);
+  cells.push(['Unsafe for boats', boats ? when(boats.a) : 'Not forecast', boats ? (boats.end ? 'no end in this forecast' : `until ${when(boats.b)}`) : 'wind under 40 km/h, waves under 2.5 m', !!boats]);
+  const pt = d.pressureTrend;
+  cells.push(['Pressure', pt ? `${num(pt.now)} hPa` : '–', pt ? `${pt.change3h < 0 ? 'falling' : pt.change3h > 0 ? 'rising' : 'steady'} ${num(Math.abs(pt.change3h), 1)} hPa in 3 h` : 'no nearby measurement', !!pt && pt.change3h <= -3]);
+  const spread = pw >= 0 ? (b.wind.p90[pw] ?? 0) - (b.wind.p10[pw] ?? 0) : 0;
+  cells.push(['Certainty', pw >= 0 ? (spread < 15 ? 'High' : spread < 30 ? 'Medium' : 'Low') : '–', pw >= 0 ? `models differ by ${num(spread)} km/h at the peak` : '', false]);
+  const m = d.measured;
+  const last = m?.wind[m.wind.length - 1];
+  cells.push(['Wind now', last ? `${num(last.v)} km/h` : '–', last && m ? `measured at ${(m.name ?? m.station).split(',')[0]}, ${hhmm(last.t)}` : 'no airport within 60 km', false]);
+  return el(
+    'div',
+    { class: 'figures' },
+    ...cells.map(([lab, val, sub, hz]) => el('div', { class: 'fig' }, el('span', { class: 'cap' }, hz ? el('span', { class: 'dot-exc' }) : null, lab), el('span', { class: 'val' }, val), el('span', { class: 'sub' }, sub))),
+  );
+}
+
+function readout(d: IslandData, i: number): HTMLElement {
+  const b = d.blend;
+  const cell = (lab: string, v: string, u: string, hot: boolean) => el('div', { class: 'ro' }, el('span', { class: 'cap' }, lab), el('span', { class: hot ? 'val hot' : 'val' }, v, el('span', { class: 'unit' }, u)));
+  const w = b.wind.median[i] ?? null;
+  const r = b.rain.median[i] ?? null;
+  const t = d.times[i]!;
+  return el(
+    'div',
+    { class: 'readout' },
+    el('span', { class: 'when' }, `${dayLong(t)} ${hhmm(t)}`, el('span', { class: 'sub' }, ' · drag to scrub')),
+    el(
+      'div',
+      { class: 'row' },
+      cell('Wind', num(w), 'km/h', (w ?? 0) >= 50),
+      cell('Gust', num(b.gust.median[i]), 'km/h', false),
+      cell('Rain', num(r, 1), 'mm/h', (r ?? 0) >= 10),
+      cell('24 h', num(b.rain.rolling24[i]), 'mm', false),
+      cell('Wind sea', num(b.waves.windSeaH[i], 1), 'm', false),
+    ),
+  );
+}
+
+/** "Today and the next 5 days" for the island graph. */
+function chartTitle(d: IslandData): string {
+  const days = Math.round((d.times[d.times.length - 1]! - d.generatedAt) / 86400);
+  return `Today and the next ${days} days`;
+}
+
+function chartBlock(d: IslandData, layer: 'decision' | 'analysis', scores?: Score[], title?: string): HTMLElement {
+  const holder = el('div', { class: 'chart-holder' });
+  const ro = el('div');
+  const nowI = Math.min(d.times.length - 1, Math.max(0, Math.round((d.generatedAt - d.times[0]!) / H)));
+  ro.replaceChildren(readout(d, nowI));
+  let lastW = 0;
+  const draw = () => {
+    const w = Math.round(holder.clientWidth);
+    if (w < 240 || w === lastW) return;
+    lastW = w;
+    const ch = new Chart(d, { width: w, layer, allSources: prefs.allSources, compare: 1, scores, onScrub: (i) => ro.replaceChildren(readout(d, i)) });
+    holder.replaceChildren(ch.build().svg);
+  };
+  onResize(holder, draw);
+  const seg = el('div', { class: 'segmented', role: 'group', 'aria-label': 'Sources shown' });
+  for (const [lab, all] of [['Trusted blend', false], ['All sources', true]] as const) {
+    const b = el('button', { 'aria-pressed': prefs.allSources === all ? 'true' : 'false' }, lab);
+    b.addEventListener('click', () => {
+      prefs.allSources = all;
+      for (const x of seg.children) x.setAttribute('aria-pressed', x === b ? 'true' : 'false');
+      lastW = 0;
+      draw();
+    });
+    seg.append(b);
+  }
+  return el(
+    'section',
+    { class: `chart-section ${layer}` },
+    title ? el('div', { class: 'card-head' }, el('h2', {}, title), el('span', { class: 'sub' }, 'Maldives time')) : null,
+    layer === 'decision' ? seg : null,
+    layer === 'decision' ? ro : null,
+    holder,
+  );
+}
+
+const FOOTNOTES = [
+  'Shading marks hours that cross a threshold: wind 50 km/h or more, rain 10 mm/h or more. No shading does not mean no hazard.',
+  'Wind is a 10-minute mean at 10 m from the blend of the trusted forecast models; storm categories use the agency’s own averaging at the storm centre.',
+  'Sea level is the wave model’s tide and surge plus wave setup on the reef, estimated as 0.15 × wave height; surf beat is not included. Flood lines for each island are not set yet, so sea raises an island to level 1 at most (long swell at high tide).',
+];
+const notes = () => el('div', { class: 'notes' }, ...FOOTNOTES.map((t) => el('p', {}, t)));
+
+const analysisLink = (d: IslandData) =>
+  el('a', { class: 'link-row', href: `/analysis/${d.island.id}`, 'data-nav': true }, el('span', {}, el('span', { class: 'title' }, 'Why it changed and how sure we are'), el('span', { class: 'sub' }, 'Storm strength, distance and speed, rain totals, waves, model scores')), chevron());
+
+function analysisHead(d: IslandData): string {
+  return changeSentences(d)[0] ?? `${d.island.name}: every forecast since the storm formed.`;
+}
+
+// ------------------------------------------------------------------ sheets
+function sheet(label: string, ...children: (HTMLElement | null)[]) {
+  const done = el('button', { class: 'close' }, 'Done');
+  const dlg = el('dialog', { class: 'sheet', 'aria-label': label }, el('div', { class: 'sheet-head' }, el('h1', {}, label), done), ...children);
+  done.addEventListener('click', () => dlg.close());
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+}
+
+// Criteria text from MMS's alert table (as published by MMS and NDMA); kept in step with server calc/levels.ts.
+const CRITERIA: [string, string, string][] = [
+  ['Under 31 km/h', 'Under 50 mm in 1 h and 80 mm in 6 h', 'Below the flood line'],
+  ['31–39 km/h over 3 h (19–24 mph), gusts 80. Small trees sway', '50 mm in 1 h or 80 mm in 6 h', 'Minor swell impact: long swell at high tide'],
+  ['40–48 km/h over 3 h (25–30 mph), gusts 89. Large branches move', '70 mm in 1 h or 100 mm in 6 h', 'Within 0.2 m of the flood line (not used until flood lines are set)'],
+  ['55–64 km/h over 3 h (34–40 mph), gusts 101. Gale: branches break, walking is hard', '90 mm in 1 h or 120 mm in 6 h', 'Reaches the flood line (not used until flood lines are set)'],
+  ['Over 64 km/h over 3 h (40 mph), gusts 113. Roof damage; trees uprooted from 89 km/h', '180 mm in 6 h', '0.3 m or more over the flood line (not used until flood lines are set)'],
+];
+
+function reasonText(name: string, r: LevelReason): string {
+  const lv = r.level;
+  const main = r.by[0];
+  if (!main) return `${name} has no threshold exceeded in the current forecast.`;
+  const range = main !== 'storm' && LEVEL_MMS[lv] ? `, inside the MMS ${LEVEL_MMS[lv]} range` : '';
+  const lower = (['wind', 'gust', 'rain', 'sea'] as const)
+    .filter((k) => !r.by.includes(k) && r.levels[k] > 0 && r.levels[k] < lv)
+    .map((k) => `${cap(hazardPhrase(k, r))}: only ${LEVEL_MMS[r.levels[k]]}`);
+  return `${name} is ${LEVEL_NAMES[lv]} (${lv}) because ${hazardPhrase(main, r)} on ${dayPart(r.t)}${range}.${lower.length ? ` ${lower.join('. ')}. The worst hazard sets the level.` : ''}`;
+}
+
+function impactSheet(d?: IslandData) {
+  const lab = (t: string) => el('span', { class: 'crit-lab' }, t);
+  const rows = CRITERIA.map(([wind, rain, sea], lv) =>
+    el(
+      'div',
+      { class: 'lv-row' },
+      el('span', { class: `impact-chip lv${lv} big` }, String(lv)),
+      el(
+        'div',
+        { class: 'lv-text' },
+        el('span', { class: 'lv-name' }, LEVEL_NAMES[lv], LEVEL_MMS[lv] ? alertBadge(LEVEL_MMS[lv], `MMS ${LEVEL_MMS[lv]}`) : null),
+        el('span', { class: 'lv-mean' }, LEVEL_MEANING[lv]),
+        el('span', {}, lab('WIND'), ' ', wind),
+        el('span', {}, lab('RAIN'), ' ', rain),
+        el('span', {}, lab('SEA'), ' ', sea),
+      ),
+    ),
+  );
+  sheet(
+    'How impact levels are set',
+    el('p', { class: 'lead' }, 'Each level is a standard threat level, set by the worst of wind, rain and sea at ', el('strong', {}, 'your island'), '. It is not the storm’s category.'),
+    el('div', { class: 'lv-rows' }, ...rows),
+    d?.impact.reason ? el('div', { class: 'reason' }, reasonText(d.island.name, d.impact.reason)) : null,
+    el(
+      'p',
+      { class: 'sources' },
+      el('strong', {}, 'Sources. '),
+      'Wind and rain: MMS alert criteria for tropical disturbances (white, yellow, orange, red), as published by MMS and NDMA. Names and meanings: Common Alerting Protocol (CAP 1.2), which MMS uses. Wind effects: Beaufort scale, WMO. Sea: MMS counts how many islands swell reaches; for one island the app needs its flood line, which still has to be set with NDMA and the island council. Inside the storm’s gale radius counts as at least Severe, inside its 50-knot radius as Extreme, because models at this resolution under-forecast winds near a cyclone’s core.',
+    ),
+  );
+}
+
+function categorySheet() {
+  const table = (title: string, avg: string, rows: [string, string][]) =>
+    el('section', {}, el('h3', {}, title), el('p', { class: 'sub' }, avg), el('table', {}, el('tbody', {}, ...rows.map(([a, b]) => el('tr', {}, el('td', {}, a), el('td', { class: 'num' }, b))))));
+  sheet(
+    'Storm categories',
+    el('p', {}, 'Storm category describes the strongest wind at the storm’s centre, on the scale of the agency that issued it. Impact level describes what your island gets, and is the one to act on.'),
+    table('IMD (RSMC New Delhi), North Indian Ocean', '3-minute average wind at the centre', [
+      ['Depression', '31–49 km/h'], ['Deep Depression', '50–61 km/h'], ['Cyclonic Storm', '62–88 km/h'], ['Severe Cyclonic Storm', '89–117 km/h'],
+      ['Very Severe Cyclonic Storm', '118–166 km/h'], ['Extremely Severe Cyclonic Storm', '167–221 km/h'], ['Super Cyclonic Storm', '222 km/h or more'],
+    ]),
+    table('Météo-France La Réunion, South-West Indian Ocean', '10-minute average wind at the centre', [
+      ['Tropical Depression', '52–61 km/h'], ['Moderate Tropical Storm', '63–87 km/h'], ['Severe Tropical Storm', '89–117 km/h'],
+      ['Tropical Cyclone', '118–165 km/h'], ['Intense Tropical Cyclone', '167–213 km/h'], ['Very Intense Tropical Cyclone', '215 km/h or more'],
+    ]),
+    table('JTWC (US Navy), both basins', '1-minute average wind, which reads higher than 3- or 10-minute averages', [
+      ['Tropical Depression', 'up to 61 km/h'], ['Tropical Storm', '63–117 km/h'], ['Category 1–5', '119 km/h or more (Saffir-Simpson)'],
+    ]),
+    el('p', { class: 'sub' }, 'Categories are never converted between agencies. Rapid strengthening means the centre wind rose by 55 km/h (30 knots) or more within 24 hours.'),
+  );
+}
+
+// ------------------------------------------------------------------ all-islands sections
+const COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+const WORD: Record<string, string> = { N: 'north', S: 'south', E: 'east', W: 'west' };
+/** "west-southwest" from one point towards another. */
+function towards(a: { lat: number; lon: number }, b: { lat: number; lon: number }): string {
+  const r = Math.PI / 180;
+  const y = Math.sin((b.lon - a.lon) * r) * Math.cos(b.lat * r);
+  const x = Math.cos(a.lat * r) * Math.sin(b.lat * r) - Math.sin(a.lat * r) * Math.cos(b.lat * r) * Math.cos((b.lon - a.lon) * r);
+  const c = COMPASS[Math.round((((Math.atan2(y, x) / r) + 360) % 360) / 22.5) % 16]!;
+  const w = [...c].map((k) => WORD[k] ?? k);
+  return w.length === 3 ? `${w[0]}-${w[1]}${w[2]}` : w.join('');
+}
+
+/** Where the storm's forecast track comes closest to any island, hour by hour. */
+function closestPass(st: MapStorm, isl: IslandSummary[]) {
+  let best: { t: number; km: number; island: string } | null = null;
+  for (let j = 1; j < st.track.length; j++) {
+    const a = st.track[j - 1]!;
+    const b = st.track[j]!;
+    for (let t = a.t; t < b.t; t += H) {
+      const f = (t - a.t) / (b.t - a.t);
+      const p = { lat: a.lat + (b.lat - a.lat) * f, lon: a.lon + (b.lon - a.lon) * f };
+      for (const r of isl) {
+        const km = kmBetween(p, r);
+        if (!best || km < best.km) best = { t, km, island: r.name };
+      }
+    }
+  }
+  return best;
+}
+
+/** The storm in brief: what it is now, a short timeline of its categories, and how categories work. */
+function cycloneSection(h: Home): HTMLElement | null {
+  const st = mainStorm(h.storms);
+  const now = st?.track[0];
+  if (!st || !now) return null;
+  const name = stormName(st);
+  type Step = { t: number; agency: string | null; code: string | null; text: string; kind: 'observed' | 'now' | 'forecast' };
+  const steps: Step[] = [];
+  // Best track winds are JTWC's 1-minute means; say so when the latest advisory is another agency's.
+  const tagJ = st.agency !== 'JTWC' ? ' (JTWC)' : '';
+  const kmh = (v: number | null) => (v ? `, ${v} km/h` : '');
+  const past = st.best.filter((b) => b.t < now.t);
+  if (past[0]) steps.push({ t: past[0].t, agency: 'JTWC', code: past[0].category, text: `Formed as a ${catName('JTWC', past[0].category)}${kmh(past[0].windKmh)}${tagJ}`, kind: 'observed' });
+  for (let i = 1; i < past.length; i++) {
+    const a = past[i - 1]!;
+    const b = past[i]!;
+    if (a.category !== b.category) steps.push({ t: b.t, agency: 'JTWC', code: b.category, text: `${(b.windKmh ?? 0) > (a.windKmh ?? 0) ? 'Strengthened' : 'Weakened'} to ${catName('JTWC', b.category)}${kmh(b.windKmh)}${tagJ}`, kind: 'observed' });
+  }
+  const last2 = past.slice(-1)[0];
+  const move = last2 && now.t > last2.t ? { dir: towards(last2, now), kmh: Math.round(kmBetween(last2, now) / ((now.t - last2.t) / H)) } : null;
+  steps.push({ t: now.t, agency: st.agency, code: now.category, text: `Now ${catName(st.agency, now.category)}${kmh(now.windKmh)}${move ? `, moving ${move.dir} at ${move.kmh} km/h` : ''}`, kind: 'now' });
+  for (let i = 1; i < st.track.length; i++) {
+    const a = st.track[i - 1]!;
+    const b = st.track[i]!;
+    if (a.category !== b.category) steps.push({ t: b.t, agency: st.agency, code: b.category, text: `${(b.windKmh ?? 0) > (a.windKmh ?? 0) ? 'Strengthens' : 'Weakens'} to ${catName(st.agency, b.category)}${kmh(b.windKmh)}`, kind: 'forecast' });
+  }
+  const cp = closestPass(st, h.isl);
+  if (cp && cp.t > now.t) {
+    const at = st.track.reduce((m, p) => (Math.abs(p.t - cp.t) < Math.abs(m.t - cp.t) ? p : m));
+    steps.push({ t: cp.t, agency: st.agency, code: at.category, text: `Closest to the Maldives: ${Math.round(cp.km)} km from ${cp.island}`, kind: 'forecast' });
+  }
+  const end = st.track[st.track.length - 1];
+  if (end && end !== now && !steps.some((x) => x.t === end.t)) steps.push({ t: end.t, agency: st.agency, code: end.category, text: `End of the forecast: ${catName(st.agency, end.category)}${kmh(end.windKmh)}`, kind: 'forecast' });
+  steps.sort((a, b) => a.t - b.t);
+  // Short by design: keep formation, now and what comes; drop the oldest middle changes.
+  while (steps.length > 8) steps.splice(1, 1);
+  const others = h.storms.filter((x) => x !== st && x.track[0]).map((x) => `${stormName(x)}, ${catName(x.agency, x.track[0]!.category)}, ${Math.round(kmBetween(MALDIVES, x.track[0]!)).toLocaleString('en')} km ${towards(MALDIVES, x.track[0]!)} of the Maldives`);
+  const more = el('button', { class: 'link' }, 'All category scales');
+  more.addEventListener('click', categorySheet);
+  const peak = st.track.reduce((m, p) => ((p.windKmh ?? 0) > (m.windKmh ?? 0) ? p : m), now);
+  // Full rows up to one category above the forecast peak; the rest fold into one "not forecast" row,
+  // and the ladder grows by itself when a warning raises the peak.
+  const nowIdx = st.scale.findIndex((c) => c.code === now.category);
+  const peakIdx = Math.max(nowIdx, st.scale.findIndex((c) => c.code === peak.category));
+  const shown = st.scale.slice(0, peakIdx + 2);
+  const folded = st.scale.slice(peakIdx + 2);
+  const range = (c: { minKmh: number; maxKmh: number | null }) => (c.minKmh === 0 ? `up to ${c.maxKmh ?? 0} km/h` : c.maxKmh === null ? `${c.minKmh}+ km/h` : `${c.minKmh}–${c.maxKmh} km/h`);
+  const row = (cls: string, chip: string, label: (string | HTMLElement | null)[], wind: string, danger: string) =>
+    el('li', { class: cls }, el('span', { class: `lad-chip ${chip}` }), el('span', { class: 'lad-name' }, ...label), el('span', { class: 'lad-wind num' }, wind), el('span', { class: 'lad-danger' }, danger));
+  const top = folded[0];
+  // Only what an agency publishes: no percentages of our own making.
+  const outlook = peak !== now ? `${st.agency}’s official forecast: ${catName(st.agency, peak.category)}${peak.windKmh ? ` (${peak.windKmh} km/h)` : ''} on ${dayPart(peak.t)}.` : '';
+  const ladder = el(
+    'ol',
+    { class: 'ladder', 'aria-label': `${st.agency} storm categories, strongest first` },
+    el('li', { class: 'lad-head', 'aria-hidden': 'true' }, el('span'), el('span', {}, 'Category'), el('span', { class: 'lad-wind' }, 'Wind near centre'), el('span', { class: 'lad-danger' }, 'What it means')),
+    top ? row('folded', catClass(st.agency, top.code), [folded.length > 1 ? `${top.name} and above` : top.name], `${top.minKmh}+ km/h`, 'Not forecast.') : null,
+    ...[...shown].reverse().map((c) => {
+      const i = st.scale.indexOf(c);
+      const danger = DANGER[`${st.agency}:${c.code}`] ?? DANGER[catClass(st.agency, c.code)] ?? '';
+      return row(
+        i === nowIdx ? 'on' : '',
+        catClass(st.agency, c.code),
+        [c.name, i === nowIdx ? el('span', { class: 'tl-tag now' }, 'now') : null, peak !== now && i === peakIdx ? el('span', { class: 'tl-tag' }, `forecast peak, ${dayPart(peak.t)}`) : null],
+        range(c),
+        i > peakIdx ? `Only if it strengthens more than forecast. ${danger}` : danger,
+      );
+    }),
+  );
+  return el(
+    'section',
+    { class: 'all-sec cyclone', 'aria-label': `Cyclone ${name}` },
+    el('h2', {}, `Cyclone ${name}`),
+    el(
+      'p',
+      { class: 'lead' },
+      `${name} is a ${catName(st.agency, now.category)}${now.windKmh ? `, ${now.windKmh} km/h near its centre` : ''}.`,
+      cp && cp.t > now.t ? ` Closest to the Maldives on ${dayPart(cp.t)}: ${Math.round(cp.km)} km from ${cp.island}.` : '',
+    ),
+    el('h3', {}, 'How strong it is, and how strong it may get'),
+    outlook ? el('p', {}, outlook) : null,
+    ladder,
+    el('h3', {}, 'Timeline'),
+    el(
+      'ol',
+      { class: 'timeline' },
+      ...steps.map((x) =>
+        el(
+          'li',
+          { class: `tl-${x.kind}` },
+          el('span', { class: `tl-dot ${catClass(x.agency, x.code)}` }),
+          el('span', { class: 'tl-when' }, `${dayDate(x.t)}, ${hhmm(x.t)}`),
+          el('span', { class: 'tl-text' }, x.text, x.kind === 'forecast' ? el('span', { class: 'tl-tag' }, 'forecast') : null, x.kind === 'now' ? el('span', { class: 'tl-tag now' }, 'now') : null),
+        ),
+      ),
+    ),
+    others.length ? el('p', { class: 'sub' }, `Also active: ${others.join('; ')}.`) : null,
+    el(
+      'p',
+      { class: 'sub explain' },
+      `Categories are ${st.agency === 'JTWC' ? 'JTWC’s, on 1-minute average winds near the centre. The official scale for the Maldives is IMD’s, on 3-minute winds, which read lower; this app does not read IMD’s bulletins yet. ' : `${st.agency}’s, by the wind near the centre. `}`,
+      'The danger column is near the centre. What each island gets is its impact level, below. ',
+      more,
+    ),
+  );
+}
+
+// What the wind near the centre does: by colour band, so it reads the same on every agency's scale,
+// with JTWC's Saffir-Simpson steps spelled out because they share bands.
+const DANGER: Record<string, string> = {
+  'JTWC:C1': 'Damaging: roofs and large branches damaged, power cuts.',
+  'JTWC:C2': 'Extensive damage: many roofs off, trees uprooted, power out for days.',
+  'JTWC:C3': 'Devastating: well-built houses lose roofs, power and water out for days.',
+  'JTWC:C4': 'Catastrophic: many homes destroyed, most trees down.',
+  'JTWC:C5': 'Catastrophic: most buildings destroyed, uninhabitable for weeks.',
+  'cat-d': 'Strong wind and squally rain.',
+  'cat-dd': 'Gale-force gusts, rough seas.',
+  'cat-cs': 'Gales: branches down, loose roofing torn, dangerous seas for boats.',
+  'cat-scs': 'Storm-force winds: roofs and trees damaged, power cuts, high waves.',
+  'cat-vscs': 'Very damaging: roofs torn off, many trees down, storm surge on low coasts.',
+  'cat-escs': 'Destructive: weak buildings fail, dangerous storm surge.',
+  'cat-sucs': 'Catastrophic: most buildings badly damaged.',
+};
+
+function matrixSection(h: Home, phone: boolean): HTMLElement {
+  const holder = el('div', { class: 'matrix-holder' });
+  // Opens on the islands that matter most, so the chart stays a glance rather than 190 rows.
+  const sets = {
+    severe: h.isl.filter((r) => r.maxLevel >= 3 || h.mine.has(r.id)),
+    changed: h.isl.filter(changedSince),
+    all: h.isl.filter((r) => r.maxLevel >= 1 || h.mine.has(r.id)),
+  };
+  const seg = el('div', { class: 'segmented', role: 'group', 'aria-label': 'Rows shown' });
+  for (const [key, lab] of [['severe', 'Severe and up'], ['changed', 'Changed'], ['all', 'All']] as const) {
+    const b = el('button', { 'aria-pressed': prefs.rows === key ? 'true' : 'false' }, `${lab} (${sets[key].length})`);
+    b.addEventListener('click', () => {
+      prefs.rows = key;
+      void show();
+    });
+    seg.append(b);
+  }
+  const rows = sets[prefs.rows];
+  let lastW = 0;
+  onResize(holder, () => {
+    const w = Math.round(holder.clientWidth);
+    if (w < 240 || w === lastW) return;
+    lastW = w;
+    holder.replaceChildren(matrix(h.o, rows, w, h.mine));
+  });
+  const since = sinceSummary(h.isl);
+  return el(
+    'section',
+    { class: 'all-sec', 'aria-label': 'When each island gets its worst' },
+    el('div', { class: 'sec-head' }, el('h2', {}, 'When each island gets its worst'), phone ? null : impactLegend()),
+    el('p', { class: 'sub' }, 'Islands in the order they are hit. Read across a row for one island; read down a column to see who is affected at that hour. Each row shows its worst window and the MMS alert for its atoll. Select an island to open it.'),
+    el('div', { class: 'since-row' }, since ? el('p', { class: 'since' }, since) : null, seg),
+    holder,
+    matrixLegend(),
+  );
+}
+
+function whereSection(h: Home, phone: boolean): HTMLElement {
+  const st = mainStorm(h.storms);
+  const times = h.o.overview.times;
+  const nowI = Math.max(0, times.findIndex((t) => t >= h.o.overview.generatedAt - H / 2));
+  const endI = Math.min(times.length - 1, nowI + 72);
+  if (prefs.mapHour < nowI || prefs.mapHour > endI) prefs.mapHour = nowI;
+  const pathHolder = el('div', { class: 'map-holder' });
+  const islHolder = el('div', { class: 'map-holder' });
+  let pathW = 0;
+  onResize(pathHolder, () => {
+    const w = Math.round(pathHolder.clientWidth);
+    if (w < 240 || w === pathW) return;
+    pathW = w;
+    pathHolder.replaceChildren(stormPathMap(h.storms, h.isl, w));
+  });
+  const drawIsl = () => {
+    const w = Math.round(islHolder.clientWidth);
+    if (w >= 240) islHolder.replaceChildren(islandsMap({ isl: h.isl, storms: h.storms, times, hour: prefs.mapHour, width: w, phone, mine: h.mine }));
+  };
+  let islW = 0;
+  onResize(islHolder, () => {
+    if (Math.round(islHolder.clientWidth) === islW) return;
+    islW = Math.round(islHolder.clientWidth);
+    drawIsl();
+  });
+  const at = (i: number) => (i === nowI ? `Now · ${when(times[i]!)}` : when(times[i]!));
+  const label = el('label', { for: 'map-time', class: 'slider-lab' }, at(prefs.mapHour));
+  const slider = el('input', { id: 'map-time', type: 'range', min: nowI, max: endI, value: prefs.mapHour, step: 1 });
+  slider.addEventListener('input', () => {
+    prefs.mapHour = Number(slider.value);
+    label.textContent = at(prefs.mapHour);
+    drawIsl();
+  });
+  const summary = stormPathSummary(h.storms);
+  return el(
+    'section',
+    { class: 'all-sec', 'aria-label': 'Where' },
+    el('h2', {}, 'Where'),
+    st ? el('h3', {}, `${stormName(st)}’s path`) : null,
+    st && summary ? el('p', { class: 'sub' }, summary) : null,
+    st ? pathHolder : null,
+    st ? stormPathLegend(h.storms) : null,
+    el('h3', {}, 'Islands'),
+    islHolder,
+    el('p', { class: 'sub' }, 'Dots and atolls show our impact level at the chosen hour; unaffected islands have no dot. Each label gives the worst window and the hours until it starts; ↑ got worse and ↓ improved since the previous forecast. Ringed dots are your places. Select an island to open it.'),
+    el('div', { class: 'slider' }, label, slider, el('span', { class: 'sub' }, when(times[endI]!))),
+  );
+}
+
+// ------------------------------------------------------------------ phone screens
+async function placesScreen() {
+  const h = await loadHome();
+  document.title = 'My places · Storm safety';
+  const mine = [...h.mine.keys()].map((id) => h.isl.find((r) => r.id === id)).filter((r): r is IslandSummary => !!r);
+  root.replaceChildren(
+    el(
+      'main',
+      { class: 'page home' },
+      ...topbar(null, h.o.ages, true),
+      alertsRow(h.isl, h.o.mmsIssued),
+      el('h1', {}, 'My places'),
+      mine.length ? el('div', { class: 'list' }, ...mine.map((r) => islandRow(r, h.mine.get(r.id) ?? null))) : el('p', { class: 'empty' }, 'No places saved yet.'),
+      el('a', { class: 'link-row', href: '/all', 'data-nav': true }, el('span', {}, el('span', { class: 'title' }, 'All islands'), el('span', { class: 'sub' }, 'When each island gets its worst, and where the storm goes')), chevron()),
+    ),
+  );
+}
+
+async function allScreen() {
+  const h = await loadHome();
+  document.title = 'All islands · Storm safety';
+  const lists = islandLists(h);
+  root.replaceChildren(
+    el(
+      'main',
+      { class: 'page all' },
+      ...topbar({ href: '/', label: 'My places' }, h.o.ages, false),
+      alertsRow(h.isl, h.o.mmsIssued),
+      el('div', { class: 'heading' }, el('p', { class: 'eyebrow' }, `All islands · next ${Math.round((h.o.overview.times[h.o.overview.times.length - 1]! - h.o.overview.generatedAt) / 86400)} days`), el('h1', {}, allIslandsAnswer(h.isl))),
+      cycloneSection(h),
+      impactLegend(),
+      matrixSection(h, true),
+      whereSection(h, true),
+      ...lists.filter((x) => !x.classList.contains('side-sec') || x.querySelector('h2')?.textContent !== 'My places'),
+      el('p', { class: 'sub foot' }, 'Impact level is what each island will get, not the storm category. Islands without a level have no threshold exceeded in the current forecast.'),
+    ),
+  );
+}
+
+async function islandScreen(id: string) {
+  const d = await islandData(id, 'today');
+  version = d.version;
+  document.title = `${d.island.name} · Storm safety`;
+  root.replaceChildren(
+    el(
+      'main',
+      { class: 'page island' },
+      ...topbar({ href: '/', label: 'My places' }, d.ages, true),
+      mmsLine(d),
+      heading(d, ''),
+      impactMeter(d),
+      updateCard(d),
+      chartBlock(d, 'decision', undefined, chartTitle(d)),
+      analysisLink(d),
+      el('h2', { class: 'details-h' }, 'Details'),
+      ...stormRows(d),
+      figures(d),
+      notes(),
+    ),
+  );
+}
+
+async function analysisScreen(id: string) {
+  const [d, sc] = await Promise.all([islandData(id, 'storm'), api<{ scores: Score[] }>('/api/scores')]);
+  version = d.version;
+  document.title = `${d.island.name} analysis · Storm safety`;
+  root.replaceChildren(
+    el(
+      'main',
+      { class: 'page analysis' },
+      ...topbar({ href: `/island/${d.island.id}`, label: d.island.name }, d.ages, false),
+      el('div', { class: 'heading' }, el('p', { class: 'eyebrow' }, `${d.island.name} · analysis`), el('h1', {}, analysisHead(d))),
+      el('p', { class: 'lead' }, 'Below: how the storm has moved and changed since it formed, and how often each model has been right. Wind, rain and sea are on the island page. This app shows what changed; it does not split a change into causes, which would need re-running the models.'),
+      chartBlock(d, 'analysis', sc.scores),
+      notes(),
+    ),
+  );
+}
+
+// ------------------------------------------------------------------ desktop pages
+function deskPage(h: Home, current: string | undefined, main: (HTMLElement | null)[]) {
+  const st = mainStorm(h.storms);
+  const t = newest(h.o.ages);
+  const header = el(
+    'header',
+    { class: 'desk-head' },
+    el('div', { class: 'desk-title' }, el('a', { href: '/', 'data-nav': true, class: 'brand-big' }, st ? `Cyclone ${stormName(st)} · Maldives` : 'Maldives storm safety'), el('span', { class: 'sub' }, `${t ? `Updated ${hhmm(t)} · ${ago(t)}` : 'Waiting for first data'} · Maldives time`)),
+    alertsRow(h.isl, h.o.mmsIssued),
+  );
+  root.replaceChildren(
+    el('div', { class: 'desk' }, staleBanner(h.o.ages), header, el('div', { class: 'desk-body' }, el('aside', { class: 'side', 'aria-label': 'Islands' }, ...islandLists(h, current)), el('main', { class: 'desk-main' }, ...main))),
+  );
+}
+
+async function deskAll() {
+  const h = await loadHome();
+  document.title = 'All islands · Storm safety';
+  deskPage(h, undefined, [cycloneSection(h), matrixSection(h, false), whereSection(h, false)]);
+}
+
+async function deskIsland(id: string) {
+  const [h, d, ds, sc] = await Promise.all([loadHome(), islandData(id, 'today'), islandData(id, 'storm'), api<{ scores: Score[] }>('/api/scores')]);
+  version = d.version;
+  document.title = `${d.island.name} · Storm safety`;
+  deskPage(h, d.island.id, [
+    el('nav', { class: 'crumbs', 'aria-label': 'Breadcrumb' }, el('a', { href: '/', 'data-nav': true, class: 'pill-btn' }, '‹ All islands'), el('span', { class: 'sub' }, '›'), el('span', { class: 'here' }, d.island.name)),
+    el('section', { class: 'cols', 'aria-label': d.island.name }, el('div', { class: 'col' }, mmsLine(d), heading(d, 'big'), impactMeter(d)), el('div', { class: 'col' }, updateCard(d))),
+    chartBlock(d, 'decision', undefined, `${d.island.name} · ${chartTitle(d).replace(/^T/, 't')}`),
+    el('section', { class: 'details', 'aria-label': 'Details' }, el('h2', {}, 'Details'), el('div', { class: 'narrow' }, ...stormRows(d), figures(d)), notes()),
+    el(
+      'section',
+      { id: 'analysis', class: 'details', 'aria-label': 'Analysis' },
+      el('h2', {}, 'Why it changed and how sure we are'),
+      el('p', { class: 'sub' }, 'From when the storm formed: its strength, distance and speed, rain totals, waves and model scores. Wind, rain and sea are in the graph above. This app shows what changed; it does not split a change into causes.'),
+      chartBlock(ds, 'analysis', sc.scores),
+    ),
+  ]);
+}
+
+// ------------------------------------------------------------------ sign-in and live updates
+function loginScreen() {
+  const input = el('input', { type: 'password', autocomplete: 'current-password', 'aria-label': 'Passphrase', placeholder: 'Passphrase', required: true, maxlength: 200 });
+  const msg = el('p', { class: 'sub', role: 'status' });
+  const form = el('form', { class: 'login' }, el('h1', {}, 'Storm safety'), el('p', { class: 'sub' }, 'Sign in to see every island.'), input, el('button', { type: 'submit', class: 'primary' }, 'Sign in'), msg);
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    msg.textContent = '';
+    api('/api/login', { method: 'POST', body: JSON.stringify({ passphrase: input.value }) })
+      .then(() => {
+        listen();
+        return route();
+      })
+      .catch((err: unknown) => {
+        msg.textContent = err instanceof ApiError ? err.message : 'Could not sign in.';
+      });
+  });
+  root.replaceChildren(el('main', { class: 'page' }, form));
+  input.focus();
+}
+
+function listen() {
+  const es = new EventSource('/api/events');
+  es.addEventListener('version', (e) => {
+    const v = Number((e as MessageEvent<string>).data);
+    if (v !== version) {
+      const y = window.scrollY;
+      void show().then(() => window.scrollTo(0, y));
+    }
+  });
+}
+
+void api<{ owner: boolean }>('/api/me').then((me) => {
+  if (!me.owner) return loginScreen();
+  listen();
+  return route();
+});
