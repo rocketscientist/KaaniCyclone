@@ -16,6 +16,9 @@ const ALLOWED_HOSTS = new Set([
   'aviationweather.gov',
   'www.ioc-sealevelmonitoring.org',
   'www.metoc.navy.mil',
+  'dss.imd.gov.in',
+  'rsmcnewdelhi.imd.gov.in',
+  'tropic.ssec.wisc.edu',
   's3.amazonaws.com',
 ]);
 
@@ -31,10 +34,14 @@ export class FetchError extends Error {
   }
 }
 
-export async function fetchText(
+export async function fetchText(url: string, opts?: Parameters<typeof fetchBytes>[1]): Promise<string> {
+  return new TextDecoder('utf-8').decode(await fetchBytes(url, opts));
+}
+
+export async function fetchBytes(
   url: string,
   opts: { timeoutMs?: number; maxBytes?: number; headers?: Record<string, string> } = {},
-): Promise<string> {
+): Promise<Uint8Array> {
   const timeoutMs = opts.timeoutMs ?? 30_000;
   const maxBytes = opts.maxBytes ?? 20 * 1024 * 1024;
   let current = new URL(url);
@@ -70,7 +77,7 @@ export async function fetchText(
       throw new FetchError(`response too large (${declared} bytes)`);
     }
     // Stream with a running size check so a lying content-length can't exhaust memory.
-    if (!res.body) return '';
+    if (!res.body) return new Uint8Array(0);
     const reader = res.body.getReader();
     const chunks: Uint8Array[] = [];
     let total = 0;
@@ -84,7 +91,7 @@ export async function fetchText(
       }
       chunks.push(value);
     }
-    return new TextDecoder('utf-8').decode(Buffer.concat(chunks));
+    return Buffer.concat(chunks);
   }
   throw new FetchError('too many redirects');
 }

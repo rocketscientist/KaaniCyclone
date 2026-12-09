@@ -1,0 +1,143 @@
+[
+ {
+  "id": "SH.Feydhoo",
+  "name": "Feydhoo",
+  "name_dv": "ފޭދޫ",
+  "atoll": "SH",
+  "atoll_dv": "ށ",
+  "atoll_name": "Shaviyani Atoll",
+  "atoll_name_dv": "ށަވިޔަނި އަތޮޅު",
+  "label": "SH. Feydhoo",
+  "label_dv": "ށ. ފޭދޫ",
+  "latitude": 6.360556,
+  "longitude": 73.048611,
+  "station": null
+ },
+ {
+  "id": "K.Hulhule",
+  "name": "Hulhule",
+  "name_dv": "ހުޅުލެ",
+  "atoll": "K",
+  "atoll_dv": "ކ",
+  "atoll_name": "Kaafu Atoll",
+  "atoll_name_dv": "ކާފު އަތޮޅު",
+  "label": "K. Hulhule",
+  "label_dv": "ކ. ހުޅުލެ",
+  "latitude": 4.189167,
+  "longitude": 73.529167,
+  "station": null
+ },
+ {
+  "id": "K.Hulhumale",
+  "name": "Hulhumalé",
+  "name_dv": "ހުޅުމާލެ",
+  "atoll": "K",
+  "atoll_dv": "ކ",
+  "atoll_name": "Kaafu Atoll",
+  "atoll_name_dv": "ކާފު އަތޮޅު",
+  "label": "K. Hulhumalé",
+  "label_dv": "ކ. ހުޅުމާލެ",
+  "latitude": 4.212222,
+  "longitude": 73.540278,
+  "station": null
+ },
+ {
+  "id": "K.Male",
+  "name": "Malé",
+  "name_dv": "މާލެ",
+  "atoll": "K",
+  "atoll_dv": "ކ",
+  "atoll_name": "Kaafu Atoll",
+  "atoll_name_dv": "ކާފު އަތޮޅު",
+  "label": "K. Malé",
+  "label_dv": "ކ. މާލެ",
+  "latitude": 4.174167,
+  "longitude": 73.509722,
+  "station": null
+ },
+ {
+  "id": "K.Vilingili",
+  "name": "Vilingili",
+  "name_dv": "ވިލިނގިލި",
+  "atoll": "K",
+  "atoll_dv": "ކ",
+  "atoll_name": "Kaafu Atoll",
+  "atoll_name_dv": "ކާފު އަތޮޅު",
+  "label": "K. Vilingili",
+  "label_dv": "ކ. ވިލިނގިލި",
+  "latitude": 4.173056,
+  "longitude": 73.485278,
+  "station": null
+ },
+ {
+  "id": "L.Gan",
+  "name": "Gan",
+  "name_dv": "ގަން",
+  "atoll": "L",
+  "atoll_dv": "ލ",
+  "atoll_name": "Laamu Atoll",
+  "atoll_name_dv": "ލާމު އަތޮޅު",
+  "label": "L. Gan",
+  "label_dv": "ލ. ގަން",
+  "latitude": 1.918611,
+  "longitude": 73.541944,
+  "station": null
+ },
+ {
+  "id": "GN.Fuvahmulah",
+  "name": "Fuvahmulah",
+  "name_dv": "ފުވައްމުލައް",
+  "atoll": "GN",
+  "atoll_dv": "ޏ",
+  "atoll_name": "Gnaviyani Atoll",
+  "atoll_name_dv": "ޏަވިޔަނި އަތޮޅު",
+  "label": "GN. Fuvahmulah",
+  "label_dv": "ޏ. ފުވައްމުލައް",
+  "latitude": -0.295556,
+  "longitude": 73.424722,
+  "station": {
+   "id": "fuvahmulah-airport",
+   "name": "Fuvahmulah Airport",
+   "distance_km": 0,
+   "status": "online"
+  }
+ },
+ {
+  "id": "S.Feydhoo",
+  "name": "Feydhoo",
+  "name_dv": "ފޭދޫ",
+  "atoll": "S",
+  "atoll_dv": "ސ",
+  "atoll_name": "Seenu Atoll",
+  "atoll_name_dv": "ސީނު އަތޮޅު",
+  "label": "S. Feydhoo",
+  "label_dv": "ސ. ފޭދޫ",
+  "latitude": -0.681944,
+  "longitude": 73.135278,
+  "station": {
+   "id": "gan-international-airport",
+   "name": "Gan International Airport",
+   "distance_km": 2.6,
+   "status": "online"
+  }
+ },
+ {
+  "id": "S.Gan",
+  "name": "Gan",
+  "name_dv": "ގަން",
+  "atoll": "S",
+  "atoll_dv": "ސ",
+  "atoll_name": "Seenu Atoll",
+  "atoll_name_dv": "ސީނު އަތޮޅު",
+  "label": "S. Gan",
+  "label_dv": "ސ. ގަން",
+  "latitude": -0.694444,
+  "longitude": 73.155278,
+  "station": {
+   "id": "gan-international-airport",
+   "name": "Gan International Airport",
+   "distance_km": 0,
+   "status": "online"
+  }
+ }
+]

@@ -331,6 +331,18 @@ svg text { font-family: inherit; }
   body:not(.light) .ab-lv4 { fill: color-mix(in srgb, var(--lv3) 30%, var(--sea)); stroke: color-mix(in srgb, var(--lv3) 60%, var(--ink)); }
 }
 .trkmap .ab { stroke-width: 0.6; }
+/* Real reefs (OpenStreetMap) take the atoll tints above. Islands get a stroke in their own colour so a 300 m island still shows as a speck. */
+.reef { fill-rule: evenodd; stroke-width: 0.6; stroke-linejoin: round; }
+.isle { fill: color-mix(in srgb, var(--ink3) 55%, var(--sea)); stroke: color-mix(in srgb, var(--ink3) 55%, var(--sea)); stroke-width: 0.6; stroke-linejoin: round; }
+/* Over the photo, the imagery shows land and reefs itself: only the reefs of affected atolls stay, as tinted rings. */
+.map.sat .reef { fill: none; stroke-width: 1; } .map.sat .reef.ab-lv0, .map.sat .isle { display: none; } .map.sat .coast { fill: none; }
+/* Level 4's near-black rim vanishes on the dark photo: there it is a pale magenta, set apart from level 3 by weight. */
+.map.sat .reef.ab-lv4 { stroke: color-mix(in srgb, var(--lv3) 55%, #FFFFFF); stroke-width: 1.5; }
+/* Atoll names are reference labels, like water names on a chart: italic and quiet beside the storm's labels. */
+.atoll-lab { font-style: italic; }
+.map-credit { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px 12px; margin: -6px 0 0; font-size: 11px; }
+.map-credit a { color: var(--ink3); text-decoration: none; } .map-credit a:hover { color: var(--tint); text-decoration: underline; }
+.map-base { flex: 0 0 200px; }
 .cone { fill: var(--fc); fill-opacity: 0.07; stroke: var(--fc); stroke-opacity: 0.4; stroke-width: 0.5; }
 .cone-path { fill-opacity: 0.06; }
 .gale { fill: none; stroke: var(--cat-cs); stroke-width: 0.75; stroke-dasharray: 3 3; }
@@ -393,3 +405,27 @@ svg text { font-family: inherit; }
 .ladder li.lad-head { font-size: 12px; color: var(--ink3); padding-block: 6px; }
 @media (max-width: 700px) { .ladder li.lad-head .lad-danger { display: none; } }
 .ladder li.folded { color: var(--ink3); } .ladder li.folded .lad-chip { opacity: 0.5; }
+.cyclone .jtwc p { margin: 6px 0; }
+.mpeak { white-space: nowrap; }
+.mpeak .lad-chip { display: inline-block; width: 9px; height: 9px; margin-right: 4px; vertical-align: baseline; }
+.lad-us { color: var(--ink3); font-weight: 400; }
+.f-grey { fill: var(--grey); }
+
+/* ---- rain (chart.ts) ---- */
+.t-m2 { fill: var(--m2); } .dot.m2 { stroke: var(--m2); }
+.rain-prep { margin: 2px 0 0; font-size: 14px; font-weight: 600; color: var(--ink); }
+
+/* ---- MMS (app.ts) ---- */
+.mms-sec { display: flex; flex-direction: column; gap: 4px; padding-top: 12px; border-top: 0.5px solid var(--hair); }
+.mms-sec h3 { margin: 12px 0 2px; }
+.mms-sec h3:first-child { margin-top: 0; }
+.mms-sea { font-size: 15px; font-weight: 600; text-wrap: pretty; }
+.mms-stale { color: var(--exc); font-weight: 600; }
+.mms-fc { width: 100%; border-collapse: collapse; font-size: 14px; margin-top: 4px; }
+.mms-fc th { font-size: 12px; font-weight: 500; color: var(--ink3); text-align: left; padding: 0 8px 4px 0; }
+.mms-fc td { padding: 5px 8px 5px 0; border-top: 0.5px solid var(--hair); white-space: nowrap; }
+.mms-fc .num { text-align: right; }
+.mms-text { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 4px 0; font-size: 14px; }
+.mms-text dt { color: var(--ink3); }
+.mms-text dd { margin: 0; text-wrap: pretty; }
+.cyclone .surge { margin: 6px 0 14px; padding: 8px 12px; border-left: 3px solid var(--exc); background: var(--bg2, transparent); }

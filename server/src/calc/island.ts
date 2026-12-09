@@ -7,7 +7,9 @@ import { loadSeries, type Series } from '../series.ts';
 import { blend, rollingSum, windows } from './series.ts';
 import { categorize, categoryChanges, rapidIntensification, scale, ktToKmh, AVERAGING_MIN, type Agency } from './severity.ts';
 import { hourlyTrack, closestApproach, windowsInsideRadius, motion, distanceSeries, type AdvPoint } from './storm.ts';
-import { hazardLevels, levelReason } from './levels.ts';
+import { hazardLevels, levelReason, rainLevels, rainAtHighTide, rainOutlook, pastRain } from './levels.ts';
+import { cellKey } from '../islands.ts';
+import { imdStageNow } from '../sources/imd.ts';
 import { activeAlerts, alertsAt, atollForAlerts, levelRank, type ParsedAlert } from '../sources/mms.ts';
 import { trustTiers, type Tier } from './scores.ts';
 
@@ -80,6 +82,8 @@ export interface StormView {
   inside: Record<'34' | '50' | '64', { start: number; end: number }[]>;
   scale: { code: string; name: string; minKmh: number }[];
   strength: { t: number; kmh: number; kind: 'observed' | 'forecast' }[];
+  /** CIMSS satellite estimates (1-minute wind), unofficial: drawn as context, never used for the category. */
+  satellite: { t: number; kmh: number }[];
   categoryChanges: { t: number; from: string; to: string; toCode: string; kind: 'observed' | 'forecast' }[];
   rapid: { start: number; end: number; riseKmh: number }[];
   distance: { t: number; km: number }[];
@@ -102,17 +106,32 @@ export function stormViews(db: DB, place: { lat: number; lon: number }, now = no
   const storms = db.prepare('SELECT id, name, basin, first_seen FROM storms WHERE last_seen > ? ORDER BY id').all(now - 18 * H) as { id: string; name: string | null; basin: string; first_seen: number }[];
   const out: StormView[] = [];
   for (const s of storms) {
-    const advs = db
-      .prepare(`SELECT id, agency, number, base_time, wind_avg_min FROM advisories WHERE storm_id = ? ORDER BY base_time DESC`)
-      .all(s.id) as { id: number; agency: Agency; number: string; base_time: number; wind_avg_min: number }[];
+    // IMD's bulletin and its track page can both give an advisory for the same time: the bulletin
+    // (it has an issue time) comes first and the copy is dropped, as in the API.
+    const seen = new Set<string>();
+    const advs = (
+      db
+        .prepare(`SELECT id, agency, number, base_time, wind_avg_min FROM advisories WHERE storm_id = ? ORDER BY base_time DESC, issued_at IS NULL, id DESC`)
+        .all(s.id) as { id: number; agency: Agency; number: string; base_time: number; wind_avg_min: number }[]
+    ).filter((a) => {
+      const k = `${a.agency} ${a.base_time}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
     if (!advs.length) continue;
     // Prefer the responsible RSMC (IMD for the North Indian Ocean, MFR for the South-West) when present.
+    // The newest track leads: an RSMC advisory older than JTWC's newest gives way (same rule as the API).
     const preferred: Agency = s.basin === 'NIO' ? 'IMD' : 'MFR';
-    const agency: Agency = advs.some((a) => a.agency === preferred) ? preferred : 'JTWC';
+    const jtwc = advs.find((a) => a.agency === 'JTWC');
+    const pref = advs.find((a) => a.agency === preferred);
+    const agency: Agency = pref && (!jtwc || pref.base_time >= jtwc.base_time) ? preferred : 'JTWC';
     const mine = advs.filter((a) => a.agency === agency);
     const latest = mine[0];
     const pts = advisoryPoints(db, latest.id);
     const track = hourlyTrack(pts);
+    // IMD publishes no wind radii, so who is inside the gale area comes from JTWC's latest radii.
+    const radiiTrack = agency !== 'JTWC' && jtwc ? hourlyTrack(advisoryPoints(db, jtwc.id)) : track;
     const t0 = pts[0];
     const gust0 = (db.prepare('SELECT gust_kt FROM advisory_points WHERE advisory_id = ? AND tau = 0').get(latest.id) as { gust_kt: number | null } | undefined)?.gust_kt ?? null;
     const ca = closestApproach(track, place);
@@ -122,18 +141,25 @@ export function stormViews(db: DB, place: { lat: number; lon: number }, now = no
       .map((a) => ({ t: a.base_time, pt: advisoryPoints(db, a.id)[0] }))
       .filter((x) => x.pt && x.pt.vmaxKt !== null)
       .sort((a, b) => a.t - b.t);
-    const best = (db.prepare(`SELECT run_time t, lat, lon, vmax_kt kt FROM model_tracks WHERE storm_id = ? AND model = 'BEST' AND tau = 0 ORDER BY run_time`).all(s.id) as {
+    // Each agency's own observed track, so its winds match its averaging: JTWC's best track, IMD's track page.
+    const obsModel = agency === 'JTWC' ? 'BEST' : agency === 'IMD' ? 'IMD_OBS' : '';
+    const best = (db.prepare(`SELECT run_time t, lat, lon, vmax_kt kt FROM model_tracks WHERE storm_id = ? AND model = ? AND tau = 0 ORDER BY run_time`).all(s.id, obsModel) as {
       t: number;
       lat: number;
       lon: number;
       kt: number | null;
     }[]).filter((b) => b.kt !== null);
-    // Best track carries JTWC's 1-minute winds: only mix it in when JTWC is the agency shown.
     const obsWinds = new Map<number, number>();
-    if (agency === 'JTWC') for (const b of best) obsWinds.set(b.t, b.kt!);
+    for (const b of best) obsWinds.set(b.t, b.kt!);
     for (const a of analyses) obsWinds.set(a.t, a.pt.vmaxKt!);
     const obsList = [...obsWinds.entries()].sort((a, b) => a[0] - b[0]).map(([t, kt]) => ({ t, kt }));
     const fcList = pts.filter((p) => p.tau > 0 && p.vmaxKt !== null).map((p) => ({ t: p.validTime, kt: p.vmaxKt! }));
+    const satellite = (
+      db.prepare(`SELECT run_time t, vmax_kt kt FROM model_tracks WHERE storm_id = ? AND model = 'ADT' AND run_time > ? AND vmax_kt IS NOT NULL ORDER BY run_time`).all(s.id, now - 3 * 86400) as {
+        t: number;
+        kt: number;
+      }[]
+    ).map((a) => ({ t: a.t, kmh: Math.round(ktToKmh(a.kt)) }));
     const strength = [
       ...obsList.map((x) => ({ t: x.t, kmh: ktToKmh(x.kt), kind: 'observed' as const })),
       ...fcList.map((x) => ({ t: x.t, kmh: ktToKmh(x.kt), kind: 'forecast' as const })),
@@ -147,7 +173,7 @@ export function stormViews(db: DB, place: { lat: number; lon: number }, now = no
     }));
     // Forward speed: between successive observed fixes (best track and analyses), then along the forecast.
     const fixes = new Map<number, { t: number; lat: number; lon: number }>();
-    if (agency === 'JTWC') for (const b of best) fixes.set(b.t, b);
+    for (const b of best) fixes.set(b.t, b);
     for (const a of analyses) fixes.set(a.t, { t: a.t, lat: a.pt.lat, lon: a.pt.lon });
     const fixList = [...fixes.values()].sort((a, b) => a.t - b.t);
     const fcFixes = pts.filter((p) => p.tau > 0).map((p) => ({ t: p.validTime, lat: p.lat, lon: p.lon }));
@@ -177,7 +203,8 @@ export function stormViews(db: DB, place: { lat: number; lon: number }, now = no
         lon: t0.lon,
         windKmh: t0.vmaxKt !== null ? Math.round(ktToKmh(t0.vmaxKt)) : null,
         gustKmh: gust0 !== null ? Math.round(ktToKmh(gust0)) : null,
-        category: t0.vmaxKt !== null ? categorize(agency, t0.vmaxKt) : null,
+        // IMD's bulletin headline can name a newer stage than its track's last point.
+        category: (agency === 'IMD' ? scale(agency).find((c) => c.code === imdStageNow(db, s.id)?.category) : undefined) ?? (t0.vmaxKt !== null ? categorize(agency, t0.vmaxKt) : null),
         distanceKm: Math.round(distanceKm(place, t0)),
         bearingFromPlace: compass16(bearingDeg(place, t0)),
       },
@@ -192,12 +219,13 @@ export function stormViews(db: DB, place: { lat: number; lon: number }, now = no
           }
         : null,
       inside: {
-        '34': windowsInsideRadius(track, place, '34'),
-        '50': windowsInsideRadius(track, place, '50'),
-        '64': windowsInsideRadius(track, place, '64'),
+        '34': windowsInsideRadius(radiiTrack, place, '34'),
+        '50': windowsInsideRadius(radiiTrack, place, '50'),
+        '64': windowsInsideRadius(radiiTrack, place, '64'),
       },
       scale: scale(agency).map((c) => ({ code: c.code, name: c.name, minKmh: Math.round(ktToKmh(c.minKt)) })),
       strength,
+      satellite,
       categoryChanges: changes,
       // Rises of 30 kt or more within 24 h, in km/h.
       rapid: rapidIntensification([...obsList, ...fcList]).map((r) => ({ start: r.start, end: r.end, riseKmh: Math.round(ktToKmh(r.riseKt)) })),
@@ -222,6 +250,8 @@ export interface IssueBlend {
   asOf: number;
   wind: (number | null)[];
   rain: (number | null)[];
+  /** Wettest nearby 6-h total that 1 in 3 models reach, as in `rain.wet6h`, for comparing forecasts. */
+  rain6: (number | null)[];
   sea: (number | null)[];
   peakWind: { v: number; t: number } | null;
   worstStart: number | null;
@@ -241,7 +271,7 @@ function forecastAsOf(db: DB, locationId: string, times: number[], asOf: number,
   for (const v of [...ATMOS, ...MARINE]) per[v] = latestPerModel(get(v), times, asOf);
   const included = (m: string) => (tiers.get(m)?.tier ?? 'unproven') !== 'demoted';
   const rowsFor = (v: string) => [...per[v].entries()].filter(([m]) => included(m)).map(([, r]) => r);
-  return { per, blendOf: (v: string) => blend(rowsFor(v)) };
+  return { per, included, blendOf: (v: string) => blend(rowsFor(v)) };
 }
 
 /** `since`: where the time axis starts (default a day back; the analysis asks for the storm's start). */
@@ -271,22 +301,33 @@ export function islandView(db: DB, islandId: string, now = nowS(), span?: 'storm
   const wsT = fc.blendOf('ws_t');
   const sea = fc.blendOf('sea_level');
 
+  // Rain is judged per model (see levels.ts), at the island's own location and the neighbouring grid
+  // cells that are already fetched because islands sit in them; cells with no island are not fetched.
+  const nearCells = [-1, 0, 1].flatMap((a) => [-1, 0, 1].map((b) => cellKey(isl.lat + a * config.cellDeg, isl.lon + b * config.cellDeg))).filter((id) => id !== isl.location_id);
+  const nearIds = (db.prepare(`SELECT id FROM locations WHERE id IN (${nearCells.map(() => '?').join(',')})`).all(...nearCells) as { id: string }[]).map((r) => r.id);
+  const nearRain = nearIds.map((id) => loadSeries(db, id, 'rain', { sinceRun: times[0] - 10 * 86400 }));
+  const rainFor = (f: ReturnType<typeof forecastAsOf>, asOf: number, share?: number) => {
+    const near = nearRain.map((sr) => latestPerModel(sr, times, asOf));
+    const models = [...f.per.rain.entries()].filter(([m]) => f.included(m)).map(([m, own]) => [own, ...near.map((n) => n.get(m)).filter((r): r is Float64Array => !!r)]);
+    return rainLevels(models, share);
+  };
+  const rainNow = rainFor(fc, now);
+
   const insideAt = (lvl: '34' | '50') => times.map((t) => storms.some((s) => s.inside[lvl].some((w) => t >= w.start && t <= w.end)));
   const inside34 = insideAt('34');
   const inside50 = insideAt('50');
   // Swell-flood screening: long-period swell (≥ 12 s, ≥ 1.5 m) within 2 h of a local high tide.
   const ht = highTideHours(sea.median);
-  const swellFlood = times.map((_, i) => {
-    const nearHigh = ht.slice(Math.max(0, i - 2), i + 3).some(Boolean);
-    return nearHigh && swT.median[i] >= 12 && swH.median[i] >= 1.5 ? 1 : 0;
-  });
-  const hz = hazardLevels({ wind: wind.median, gust: gust.median, rain: rain.median, swellFlood, inside34, inside50 });
+  const nearHigh = times.map((_, i) => ht.slice(Math.max(0, i - 2), i + 3).some(Boolean));
+  const swellFlood = times.map((_, i) => (nearHigh[i] && swT.median[i] >= 12 && swH.median[i] >= 1.5 ? 1 : 0));
+  const rainTide = rainAtHighTide(rain.median, nearHigh);
+  const hz = hazardLevels({ wind: wind.median, gust: gust.median, rainLevel: rainNow.level, swellFlood, inside34, inside50 });
   const levels = hz.levels;
   const future = times.map((t) => t >= now - H);
   const maxLevel = Math.max(0, ...levels.filter((_, i) => future[i]));
   const worst = maxLevel > 0 ? windows(times, levels.map((l, i) => (future[i] ? l : 0)), (l) => l >= maxLevel)[0] ?? null : null;
   // The same rules on the 1-in-10 high values give the earliest and latest plausible hours.
-  const levelsHigh = hazardLevels({ wind: wind.p90, gust: gust.p90, rain: rain.p90, swellFlood, inside34, inside50 }).levels;
+  const levelsHigh = hazardLevels({ wind: wind.p90, gust: gust.p90, rainLevel: rainFor(fc, now, 0.1).level, swellFlood, inside34, inside50 }).levels;
   const range = worst
     ? (windows(times, levelsHigh.map((l, i) => (future[i] ? l : 0)), (l) => l >= maxLevel).find((w) => w.start <= worst.end && w.end >= worst.start) ?? null)
     : null;
@@ -303,11 +344,12 @@ export function islandView(db: DB, islandId: string, now = nowS(), span?: 'storm
     const w = f.blendOf('wind').median;
     const r = f.blendOf('rain').median;
     const s = f.blendOf('sea_level').median;
+    const rl = back === 0 ? rainNow : rainFor(f, asOf);
     let pk: { v: number; t: number } | null = null;
     w.forEach((v, i) => {
       if (future[i] && !Number.isNaN(v) && (!pk || v > pk.v)) pk = { v, t: times[i] };
     });
-    const lv = hazardLevels({ wind: w, gust: f.blendOf('gust').median, rain: r, swellFlood, inside34, inside50 }).levels;
+    const lv = hazardLevels({ wind: w, gust: f.blendOf('gust').median, rainLevel: rl.level, swellFlood, inside34, inside50 }).levels;
     const ws = windows(times, lv.map((l, i) => (future[i] ? l : 0)), (l) => l >= Math.max(1, maxLevel))[0];
     if (back === 6) prevLevels = lv;
     const r24 = rollingSum(r, 24).filter((_, i) => future[i]).filter((x) => !Number.isNaN(x));
@@ -315,6 +357,7 @@ export function islandView(db: DB, islandId: string, now = nowS(), span?: 'storm
       asOf: back === 0 ? latestRun : latestRun - back * H,
       wind: arr(w),
       rain: arr(r),
+      rain6: arr(rl.wet6h),
       sea: arr(s),
       peakWind: pk,
       worstStart: ws?.start ?? null,
@@ -339,6 +382,20 @@ export function islandView(db: DB, islandId: string, now = nowS(), span?: 'storm
   const measured = airport
     ? { station: airport.station, name: airport.name, km: Math.round(airport.km), wind: obs('metar', airport.station, 'wind'), gust: obs('metar', airport.station, 'gust'), mslp: obs('metar', airport.station, 'mslp') }
     : null;
+  // Rain already fallen: the nearest MMS rain gauge's hours where it has them, the blend otherwise.
+  const rainGauge = nearest('mms');
+  const nowH = Math.floor(now / H) * H;
+  const measuredRain = new Map<number, number>(
+    rainGauge
+      ? (db.prepare(`SELECT obs_time t, value v FROM observations WHERE source = 'mms' AND station = ? AND variable = 'rain_1h' AND obs_time > ? AND obs_time <= ?`).all(rainGauge.station, nowH - 72 * H, nowH) as { t: number; v: number }[]).map(
+          (o) => [o.t, o.v],
+        )
+      : [],
+  );
+  const pastAxis = Array.from({ length: 72 }, (_, k) => nowH - (71 - k) * H);
+  const pastPer = latestPerModel(cache.get('rain') ?? [], pastAxis, now);
+  const pastBlend = blend([...pastPer.entries()].filter(([m]) => fc.included(m)).map(([, r]) => r)).median;
+  const past = pastRain(nowH, measuredRain, (t) => pastBlend[(t - pastAxis[0]) / H] ?? NaN);
   let pressureTrend: { now: number; change3h: number; at: number } | null = null;
   if (measured && measured.mslp.length) {
     const last = measured.mslp[measured.mslp.length - 1];
@@ -393,7 +450,7 @@ export function islandView(db: DB, islandId: string, now = nowS(), span?: 'storm
       worst,
       range: range ? { start: range.start, end: range.end } : null,
       // What set the level, at its first hour.
-      reason: worst ? levelReason(hz, { wind: wind.median, gust: gust.median, rain: rain.median }, times.indexOf(worst.start), worst.start) : null,
+      reason: worst ? levelReason(hz, { wind: wind.median, gust: gust.median }, rainNow, times.indexOf(worst.start), worst.start) : null,
     },
     blend: {
       wind: {
@@ -411,6 +468,19 @@ export function islandView(db: DB, islandId: string, now = nowS(), span?: 'storm
       sea: { level: arr(sea.median), setup: arr(Array.from(hs.median, (v) => v * 0.15)), highTide: ht },
       boats,
       swellFlood,
+    },
+    rain: {
+      level: rainNow.level,
+      reach: rainNow.reach,
+      of: rainNow.of,
+      wet1h: arr(rainNow.wet1h),
+      wet6h: arr(rainNow.wet6h),
+      chance: rainNow.chance.map((c) => ({ hours: c.hours, mm: c.mm, level: c.level, p: arr(c.p) })),
+      chanceAny: arr(rainNow.chanceAny),
+      cells: 1 + nearIds.length,
+      highTide: rainTide,
+      outlook: rainOutlook(rainNow, rainTide, rain.median, future.indexOf(true)),
+      past: { ...past, gauge: rainGauge ? { name: rainGauge.name ?? rainGauge.station, km: Math.round(rainGauge.km) } : null },
     },
     models: fcModels,
     waveModels: WAVE_MODELS.filter((m) => m.id !== 'meteofrance_currents').map((m) => m.label),

@@ -318,7 +318,7 @@ export class Chart {
     const boats = d.blend.wind.chanceBoats.map((w, i) => Math.max(w ?? 0, d.blend.waves.chanceBoats[i] ?? 0));
     const rows: [string, V][] = [
       ['Gale, 63 km/h or more', d.blend.wind.chance63],
-      ['Heavy rain, 10 mm/h or more', d.blend.rain.chance10],
+      ['Heavy rain, MMS level 1 or more', d.rain?.chanceAny ?? []],
       ['Unsafe for boats (wind 40 km/h or waves 2.5 m)', boats],
       ['Long swell at high tide (yes or no)', d.blend.swellFlood],
     ];
@@ -433,31 +433,99 @@ export class Chart {
     this.y += 8 + Math.ceil(items.length / cols) * 15;
   }
 
+  /** Rain: the wettest nearby 1 h and 6 h that 1 in 3 models reach, against the MMS amounts. */
   rain() {
     const d = this.d;
-    const r = d.blend.rain.median;
-    this.title('Rain', 'mm per hour');
-    const y0 = this.y;
-    const h = 72;
+    const R = d.rain;
+    // A server not yet restarted sends no per-model rain; draw nothing rather than the old rule.
+    if (!R) return;
     const from = Math.floor(this.nowI);
-    const top = Math.max(16, ...r.map((v) => v ?? 0)) * 1.1;
-    const Y = (v: number) => y0 + h - (Math.min(v, top) / top) * h;
-    this.shade(r.map((v, i) => (i >= from ? v : null)), (v) => v >= 10, y0, h, undefined, 0);
-    this.hline(Y(10));
-    this.text(this.PW - 2, Y(10) - 2.5, '10 · heavy', 8.5, 'ink3', 'end');
-    for (const v of [0, 10]) this.text(this.PW + 5, Y(v) + 3, String(v), 9.5, 'ink3', 'start', 400, false, false);
-    const bw = Math.max(this.pxh * 0.66, 1.2);
-    for (let i = Math.max(from, this.i0); i < this.i1; i++) {
-      const v = r[i];
-      if (v === null || v === undefined || v <= 0) continue;
-      this.out.push(s('rect', { x: this.X(i + 0.5) - bw / 2, y: Y(v), width: bw, height: y0 + h - Y(v), rx: Math.min(bw / 2, 1.2), class: v >= 10 ? 'f-exc' : 'f-fc', 'fill-opacity': v >= 10 ? 1 : 0.5 }));
+    const n = Math.max(0, ...R.of);
+    const cmp = this.d.issues[this.o.compare]?.rain6;
+    this.title('Rain', 'mm · wettest 1 h and 6 h nearby');
+    this.note(`What 1 in 3 of the ${n} models reach within 3 hours, ${R.cells > 1 ? 'here or in a neighbouring grid cell' : 'at this grid point'}. Shaded where that reaches an MMS level.`, 'ink3', 9);
+    const tideHours = R.highTide.map((v, i) => (v && i >= from && this.inwin(i) ? i : -1)).filter((i) => i >= 0);
+    // Inline legend, wrapping on a phone.
+    const items: [string, string, boolean][] = [['m2', '1 h', false], ['fc', '6 h', false]];
+    if (cmp) items.push(['fc', `6 h, ${this.issueLabel(this.o.compare).toLowerCase()}`, true]);
+    let lx = 0;
+    let ly = this.y + 6;
+    for (const [cls, lab, dash] of [...items, ...(tideHours.length ? [['exc', 'rain at high tide', false] as [string, string, boolean]] : [])]) {
+      const w = 24 + lab.length * 9.5 * 0.53 + 14;
+      if (lx + w > this.PW && lx > 0) [lx, ly] = [0, ly + 14];
+      if (lab === 'rain at high tide') this.out.push(s('rect', { x: lx + 2, y: ly - 2, width: 14, height: 4, rx: 1, class: 'f-exc' }));
+      else {
+        const a: Record<string, string | number> = { x1: lx, x2: lx + 18, y1: ly, y2: ly, class: `ln ${cls}`, 'stroke-width': cls === 'fc' && !dash ? 2 : 1.5 };
+        if (dash) Object.assign(a, { 'stroke-dasharray': GHOST, 'stroke-opacity': 0.75 });
+        this.out.push(s('line', a));
+      }
+      this.text(lx + 22, ly + 3.5, lab, 9.5, 'ink2', 'start', 400, false, false);
+      lx += w;
     }
-    this.runs((k) => d.issues[k]!.rain, Y, 0.5);
-    const pk = argmaxFrom(r, from);
-    if (pk >= 0 && (r[pk] ?? 0) >= 1) this.text(this.X(pk + 0.5), Y(r[pk]!) - 4, `${num(r[pk], 1)} mm/h`, 9.5, (r[pk] ?? 0) >= 10 ? 'exc' : 'fc', 'middle', 650);
+    this.y = ly + 12;
+
+    const y0 = this.y;
+    const h = 84;
+    const peak = (a: V | undefined) => Math.max(0, ...(a ?? []).slice(Math.max(0, from)).map((v) => v ?? 0));
+    const max1 = peak(R.wet1h);
+    const max6 = Math.max(peak(R.wet6h), peak(cmp));
+    // Each duration's MMS lines up to the first one above its forecast: the next line to watch, not all seven.
+    const lines = ([1, 6] as const).flatMap((hrs) => {
+      const ls = R.chance.filter((c) => c.hours === hrs);
+      const k = ls.findIndex((c) => c.mm > (hrs === 1 ? max1 : max6));
+      return ls.slice(0, k < 0 ? ls.length : k + 1);
+    });
+    const top = Math.max(max1, max6, ...lines.map((l) => l.mm)) * 1.1;
+    const Y = (v: number) => y0 + h - (Math.min(v, top) / top) * h;
+    this.shade(R.level.map((v, i) => (i >= from ? v : null)), (v) => v >= 1, y0, h, 'MMS level');
+    let lastLabel = Infinity;
+    for (const l of [...lines].sort((a, b) => a.mm - b.mm)) {
+      this.hline(Y(l.mm));
+      // Lines closer than a label's height keep the lower label only.
+      if (lastLabel - Y(l.mm) < 10) continue;
+      this.text(this.PW - 2, Y(l.mm) - 2.5, `${l.mm} mm in ${l.hours} h · level ${l.level}`, 8.5, 'ink3', 'end');
+      lastLabel = Y(l.mm);
+    }
+    for (const v of [0, Math.round(top / 2)]) this.text(this.PW + 5, Y(v) + 3, String(v), 9.5, 'ink3', 'start', 400, false, false);
+    for (const p of this.segs(R.wet6h, Y, from)) {
+      this.gradientFill(p, y0 + h, 0.2);
+      this.line(p, 'fc', 2);
+    }
+    this.runs((k) => d.issues[k]!.rain6 ?? [], Y);
+    this.series(R.wet1h, Y, 'm2', 1.5, undefined, 1, from);
+    const p6 = argmaxFrom(R.wet6h, from);
+    const p1 = argmaxFrom(R.wet1h, from);
+    if (p6 >= 0 && (R.wet6h[p6] ?? 0) >= 1) this.text(this.X(p6), Y(R.wet6h[p6]!) - 5, `6 h: ${num(R.wet6h[p6])} mm`, 9.5, 'fc', 'middle', 650);
+    if (p1 >= 0 && (R.wet1h[p1] ?? 0) >= 1) {
+      // Below its line when it would sit on the 6-h label.
+      const near = p6 >= 0 && Math.abs(this.X(p1) - this.X(p6)) < 70 && Math.abs(Y(R.wet1h[p1]!) - Y(R.wet6h[p6] ?? 0)) < 14;
+      this.text(this.X(p1), Y(R.wet1h[p1]!) + (near ? 12 : -5), `1 h: ${num(R.wet1h[p1])} mm`, 9.5, 'm2', 'middle', 650);
+    }
+    for (const i of tideHours)
+      this.out.push(s('rect', { x: this.X(i) - Math.max(this.pxh, 3) / 2, y: y0 + h - 4, width: Math.max(this.pxh, 3), height: 4, class: 'f-exc' }, s('title', {}, `Heavy rain at high tide, ${this.label(i)}`)));
     this.out.push(s('line', { x1: 0, x2: this.PW, y1: y0 + h, y2: y0 + h, class: 'ln hair', 'stroke-width': 1 }));
-    this.dots.push((i) => (r[i] != null ? [this.X(i + 0.5), Y(r[i]), (r[i] ?? 0) >= 10 ? 'exc' : 'fc'] : null));
-    this.y = y0 + h + 16;
+    this.dots.push((i) => (R.wet6h[i] != null ? [this.X(i), Y(R.wet6h[i]), 'fc'] : null));
+    this.dots.push((i) => (R.wet1h[i] != null ? [this.X(i), Y(R.wet1h[i]), 'm2'] : null));
+    this.y = y0 + h + 6;
+
+    // Chance of crossing each line drawn above, from the share of models: darker means more models.
+    for (const l of lines) {
+      const name = `Chance of ${l.mm} mm in ${l.hours} h`;
+      this.text(0, this.y + 8, name, 8.5, 'ink3', 'start', 500, false, false);
+      const by = this.y + 11;
+      this.out.push(s('rect', { x: 0, y: by, width: this.PW, height: 5, rx: 2, class: 'f-grid' }));
+      let best = -1;
+      for (let i = Math.max(from, this.i0); i < this.i1; i++) {
+        const p = l.p[i] ?? 0;
+        if (p > (best >= 0 ? (l.p[best] ?? 0) : 0)) best = i;
+        if (p < 0.05) continue;
+        this.out.push(s('rect', { x: this.X(i), y: by, width: this.pxh + 0.3, height: 5, class: 'f-exc', 'fill-opacity': 0.12 + 0.88 * p }));
+      }
+      const pb = best >= 0 ? (l.p[best] ?? 0) : 0;
+      this.text(Math.max(best >= 0 ? this.X(best) + 2 : 0, name.length * 8.5 * 0.53 + 10), this.y + 8, pb >= 0.05 ? `${Math.round(100 * pb)}% · ${this.label(best)}` : `0 of ${n} models`, 8.5, pb >= 0.05 ? 'ink' : 'ink3', 'start', pb >= 0.05 ? 650 : 400);
+      this.y += 19;
+    }
+    this.y += 10;
   }
 
   sea() {
@@ -513,7 +581,8 @@ export class Chart {
     for (const r of st.rapid) this.note(`Rapid strengthening: +${r.riseKmh} km/h between ${when(r.start, this.d.generatedAt)} and ${when(r.end, this.d.generatedAt)}.`, 'exc', 9.5);
     const y0 = this.y;
     const h = 100;
-    const ws = st.strength.map((p) => p.kmh);
+    const sat = (st.satellite ?? []).filter((p) => this.inwin(this.ti(p.t)));
+    const ws = [...st.strength.map((p) => p.kmh), ...sat.map((p) => p.kmh)];
     const lo = Math.max(0, Math.floor((Math.min(...ws) - 10) / 10) * 10);
     const hi = Math.ceil((Math.max(...ws) + 15) / 10) * 10;
     const Y = (v: number) => y0 + h - ((Math.min(Math.max(v, lo), hi) - lo) / (hi - lo)) * h;
@@ -538,6 +607,10 @@ export class Chart {
       if (!p) continue;
       this.out.push(s('circle', { cx: this.X(this.ti(c.t)), cy: Y(p.kmh), r: 3.5, class: `f-cat ${catClass(st.agency, c.toCode)}` }));
     }
+    // Satellite estimates: small grey dots between official updates, labelled so nobody reads them as the category.
+    for (const p of sat) this.out.push(s('circle', { cx: this.X(this.ti(p.t)), cy: Y(p.kmh), r: 1.8, class: 'f-grey', 'fill-opacity': 0.7 }, s('title', {}, `Satellite estimate (CIMSS), ${when(p.t, this.d.generatedAt)}: ${p.kmh} km/h, 1-minute wind. Unofficial.`)));
+    const lastSat = sat[sat.length - 1];
+    if (lastSat) this.text(Math.min(this.X(this.ti(lastSat.t)) + 5, this.PW - 4), Y(lastSat.kmh) - 5, 'satellite estimate (CIMSS)', 8.5, 'ink3', this.X(this.ti(lastSat.t)) + 120 > this.PW ? 'end' : 'start', 400);
     for (let v = lo; v <= hi; v += 20) this.text(this.PW + 5, Y(v) + 3, String(v), 9, 'ink3', 'start', 400, false, false);
     this.bandY = this.bandY ?? y0;
     this.y = y0 + h + 16;

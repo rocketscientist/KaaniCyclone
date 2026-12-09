@@ -3,7 +3,7 @@
 // islands or one island. Updates arrive over a server-sent event stream; each refetches the screen.
 import { Chart } from './chart.ts';
 import { matrix, matrixLegend, sinceSummary, allIslandsAnswer, changedSince } from './matrix.ts';
-import { stormPathMap, stormPathSummary, stormPathLegend, islandsMap } from './maps.ts';
+import { stormPathMap, stormPathSummary, stormPathLegend, islandsMap, mapCredit } from './maps.ts';
 import {
   el, s, api, ApiError, H, when, hhmm, dayPart, dayShort, dayLong, dayDate, num, max, ago, cap, catClass, catName, alertBadge, impactChip, staleSources,
   LEVEL_NAMES, LEVEL_MEANING, LEVEL_MMS, MMS_RANK,
@@ -13,7 +13,7 @@ import {
 const root = document.getElementById('app')!;
 let version = 0;
 let render: () => Promise<void> = async () => {};
-const prefs = { allSources: false, rows: 'severe' as 'severe' | 'changed' | 'all', showAll: false, mapHour: -1 };
+const prefs = { allSources: false, rows: 'severe' as 'severe' | 'changed' | 'all', showAll: false, mapHour: -1, satellite: false };
 // Size observers of the screen on show; disconnected before the next screen is drawn.
 let observers: ResizeObserver[] = [];
 function onResize(target: Element, fn: () => void) {
@@ -240,7 +240,8 @@ function headline(d: IslandData): string {
   else if (by.has('wind') || by.has('gust')) parts.push(lv >= 3 ? 'gale' : 'strong wind');
   const i = d.times.indexOf(w.start);
   const j = d.times.indexOf(w.end);
-  if (by.has('rain') || d.blend.rain.median.slice(i, j + 1).some((v) => v !== null && v >= 10)) parts.push('heavy rain');
+  // Same rule as the rain level (MMS amounts, 1 in 3 models), so the headline never disagrees with it.
+  if (by.has('rain') || (d.rain?.level.slice(i, j + 1).some((v) => v >= 1) ?? false)) parts.push('heavy rain');
   if (by.has('sea')) parts.push('long swell at high tide');
   const what = parts.length ? parts.join(' and ') : `impact level ${lv}`;
   const peak = d.issues[0]?.peakWind;
@@ -276,13 +277,15 @@ function hazardPhrase(k: Hazard, r: LevelReason): string {
     case 'gust':
       return `gusts reach ${num(r.gust)} km/h`;
     case 'rain':
-      return `rain reaches ${num(r.rain1h)} mm in an hour and ${num(r.rain6h)} mm in 6 hours`;
+      return `rain reaches the MMS level in ${rainModels(r)} (wettest nearby hour ${num(r.rain1h)} mm, 6 hours ${num(r.rain6h)} mm)`;
     case 'sea':
       return 'long swell arrives at high tide';
     case 'storm':
       return r.levels.storm >= 4 ? 'the island is inside the storm’s 50-knot wind radius' : 'the island is inside the storm’s gale radius';
   }
 }
+
+const rainModels = (r: LevelReason) => (r.rainModels ? `${r.rainModels.n} of ${r.rainModels.of} models` : 'the forecast');
 
 function impactDetail(d: IslandData): string {
   const r = d.impact.reason;
@@ -291,7 +294,7 @@ function impactDetail(d: IslandData): string {
   const mms = (lv: number) => (LEVEL_MMS[lv] ? `, the MMS ${LEVEL_MMS[lv]} level` : '');
   if (k === 'wind' && r.wind3h !== null) return `Wind averages ${r.wind3h} km/h (${Math.round(r.wind3h * MPH)} mph) over 3 hours${mms(r.levels.wind)}. That is ${beaufort(Math.max(r.wind3h, r.wind1h ?? 0))}.`;
   if (k === 'gust') return `Gusts reach ${num(r.gust)} km/h${mms(r.levels.gust)}.`;
-  if (k === 'rain') return `Rain reaches ${num(r.rain6h)} mm in 6 hours${mms(r.levels.rain)}.`;
+  if (k === 'rain') return `Rain reaches the MMS ${LEVEL_MMS[r.levels.rain] ?? ''} level in ${rainModels(r)}: wettest nearby hour ${num(r.rain1h)} mm, 6 hours ${num(r.rain6h)} mm.`;
   if (k === 'sea') return 'Long swell arrives at high tide: minor swell impact.';
   return `${d.island.name} is inside the storm’s ${r.levels.storm >= 4 ? '50-knot wind radius' : 'gale radius'}.`;
 }
@@ -305,8 +308,24 @@ function impactMeter(d: IslandData): HTMLElement {
     { class: 'impact' },
     el('div', { class: 'impact-top' }, el('div', { class: 'segs', 'aria-hidden': 'true' }, ...[1, 2, 3, 4].map((k) => el('span', { class: k <= lv ? `seg lv${lv}` : 'seg' }))), el('span', { class: `impact-title lvtext${lv}` }, `Impact level ${lv} · ${LEVEL_NAMES[lv]}`), info),
     el('p', { class: 'impact-body' }, el('strong', {}, `${LEVEL_MEANING[lv]}.`), ' ', impactDetail(d)),
+    rainLine(d),
     el('p', { class: 'sub' }, 'Set with the MMS alert criteria, the same numbers MMS uses for its alerts. Names from CAP, wind effects from the WMO Beaufort scale.'),
   );
+}
+
+/** What the rain means on the ground, in one line; only when rain is a factor. */
+function rainLine(d: IslandData): HTMLElement | null {
+  const o = d.rain?.outlook;
+  if (!d.rain || !o) return null;
+  const what = o.highTide
+    ? `${o.kind === 'burst' ? 'Rain' : 'Long steady rain'} at high tide, flooding more likely`
+    : o.kind === 'burst'
+      ? 'Short heavy downpours, streets may flood quickly'
+      : 'Long steady rain, drains fill';
+  const p = d.rain.past;
+  // 50 mm in 3 days: the owner's cut-off for "already wet", not an MMS number.
+  const wet = p.mm72 >= 50 ? `; ground already wet: ${Math.round(p.mm72)} mm since ${dayShort(p.since)}` : '';
+  return el('p', { class: 'rain-prep' }, `${what}${wet}.`);
 }
 
 type TagKind = 'worse' | 'better' | 'later' | 'cat' | 'alert';
@@ -359,7 +378,7 @@ function updateCard(d: IslandData): HTMLElement {
   }
   if (a && a.rain24Peak !== null) {
     const dr = b?.rain24Peak != null ? a.rain24Peak - b.rain24Peak : 0;
-    rows.push(['24 h rain', `${a.rain24Peak} mm`, dr ? tag(dr > 0 ? 'worse' : 'better', `${dr > 0 ? '↑' : '↓'} ${Math.abs(dr)} mm`) : null]);
+    rows.push(['24 h rain', `${a.rain24Peak} mm`, dr && b ? tag(dr > 0 ? 'worse' : 'better', `${dr > 0 ? '↑' : '↓'} ${Math.abs(dr)} mm since ${when(b.asOf)}`) : null]);
   }
   const al = d.topAlert;
   const prev = d.prevAlert;
@@ -426,10 +445,11 @@ function figures(d: IslandData): HTMLElement {
   cells.push(['Gale-force wind', gale ? when(gale.a) : 'Not forecast', gale ? `≥ 63 km/h until ${gale.end ? 'beyond this forecast' : when(gale.b)}` : `chance peaks at ${Math.round(100 * (max(b.wind.chance63.slice(from)) ?? 0))}%`, !!gale]);
   const pw = pk(b.wind.median);
   cells.push(['Peak wind', pw >= 0 ? `${num(b.wind.median[pw])} km/h` : '–', pw >= 0 ? `gusts ${num(b.gust.median[pw])} · ${when(d.times[pw]!)}` : '', pw >= 0 && (b.wind.median[pw] ?? 0) >= 50]);
-  const heavy = win(b.rain.median, 10);
+  // Heavy rain = an MMS rain level reached by 1 in 3 models (same rule as the impact level).
+  const heavy = d.rain ? win(d.rain.level, 1) : null;
   const r24 = max(b.rain.rolling24.slice(from));
-  const pr = pk(b.rain.median);
-  cells.push(['Heavy rain', heavy ? `${when(heavy.a)}–${hhmm(heavy.b)}` : 'Not forecast', `peak ${num(pr >= 0 ? b.rain.median[pr] : null, 1)} mm/h · ${num(r24)} mm in 24 h`, !!heavy]);
+  const w6 = d.rain ? max(d.rain.wet6h.slice(from)) : null;
+  cells.push(['Heavy rain', heavy ? `${when(heavy.a)}–${hhmm(heavy.b)}` : 'Not forecast', `up to ${num(w6)} mm in 6 h · ${num(r24)} mm in 24 h`, !!heavy]);
   const swell = win(b.swellFlood, 1);
   const sp = pk(b.waves.swellH);
   cells.push(['Swell at high tide', swell ? when(swell.a) : 'Not forecast', sp >= 0 ? `swell up to ${num(b.waves.swellH[sp], 1)} m, ${num(b.waves.swellT[sp])} s` : 'no wave forecast', !!swell]);
@@ -447,6 +467,66 @@ function figures(d: IslandData): HTMLElement {
     { class: 'figures' },
     ...cells.map(([lab, val, sub, hz]) => el('div', { class: 'fig' }, el('span', { class: 'cap' }, hz ? el('span', { class: 'dot-exc' }) : null, lab), el('span', { class: 'val' }, val), el('span', { class: 'sub' }, sub))),
   );
+}
+
+// ------------------------------------------------------------------ MMS: measured sea level, island and regional forecasts
+/** MMS's own figures beside ours, never mixed into the blend or the levels. Quoted, not interpreted. */
+function mmsSection(d: IslandData): HTMLElement | null {
+  const m = d.mms;
+  if (!m) return null;
+  const sl = m.seaLevel;
+  let seaText = '';
+  if (sl?.stale) seaText = `Sea level at ${sl.name}: no reading since ${sl.t ? when(sl.t) : 'the gauge was last seen'}.`;
+  else if (sl && sl.t && sl.residual !== null)
+    seaText = `Sea level at ${sl.name}: ${sl.residual >= 0 ? `+${sl.residual.toFixed(2)} m above` : `${Math.abs(sl.residual).toFixed(2)} m below`} the predicted tide (measured ${hhmm(sl.t)}).`;
+  else if (sl && sl.t && sl.level !== null) seaText = `Sea level at ${sl.name}: ${sl.level.toFixed(2)} m about mean sea level (measured ${hhmm(sl.t)}); MMS gave no predicted tide to compare.`;
+  const sea = sl
+    ? [
+        el('h3', {}, 'Measured sea level'),
+        el('p', { class: sl.stale ? 'mms-sea mms-stale' : 'mms-sea' }, seaText, sl.nextHigh ? ` Next high tide ${when(sl.nextHigh.t)}, ${sl.nextHigh.level.toFixed(2)} m above mean sea level.` : ''),
+        el('p', { class: 'sub' }, `MMS tide gauge ${sl.km} km away. Above the predicted tide is surge actually measured; it says nothing about waves breaking over the reef.`),
+      ]
+    : [];
+  const fc = m.forecast;
+  const dir = (deg: number | null) => (deg === null ? '' : ` ${COMPASS[Math.round(deg / 22.5) % 16] ?? ''}`);
+  const fcBlock = fc
+    ? [
+        el('h3', {}, `MMS forecast for ${fc.label}`),
+        el('p', { class: 'sub' }, `${fc.model === 'mms-corrected' ? 'MMS model, bias-corrected' : 'MMS model'}, run ${when(fc.runTime)}. Shown beside our blend, not part of it. MMS gives no gusts.`),
+        fc.steps.length
+          ? el(
+              'table',
+              { class: 'mms-fc' },
+              el('thead', {}, el('tr', {}, el('th', {}, 'Maldives time'), el('th', { class: 'num' }, 'Rain'), el('th', { class: 'num' }, 'Chance'), el('th', { class: 'num' }, 'Wind'))),
+              el(
+                'tbody',
+                {},
+                ...fc.steps.map((s) =>
+                  el(
+                    'tr',
+                    {},
+                    el('td', {}, `${when(s.t)}–${hhmm(s.t + s.hours * H)}`),
+                    el('td', { class: 'num' }, `${num(s.rainMm, 1)} mm`),
+                    el('td', { class: 'num' }, s.chance === null ? '–' : `${s.chance}%`),
+                    el('td', { class: 'num' }, `${num(s.windKmh)} km/h${dir(s.dirDeg)}`),
+                  ),
+                ),
+              ),
+            )
+          : el('p', { class: 'sub' }, 'The latest MMS run held here has ended.'),
+      ]
+    : [el('h3', {}, 'MMS island forecast'), el('p', { class: 'sub' }, m.forecastWhyNot ?? '')];
+  const r = m.regional;
+  const words: [string, keyof NonNullable<typeof r>['en']][] = [['Weather', 'weather'], ['Wind', 'wind'], ['Sea', 'sea'], ['Waves', 'wave_height'], ['Advisory', 'advisory']];
+  const regional = r
+    ? [
+        el('h3', {}, `MMS forecast for the ${r.region} area, until ${when(r.validTo)}`),
+        r.validTo < Date.now() / 1000 ? el('p', { class: 'mms-stale' }, 'This forecast has expired and MMS has not published a newer one.') : null,
+        el('dl', { class: 'mms-text' }, ...words.flatMap(([lab, k]) => [el('dt', {}, lab), el('dd', {}, r.en[k])])),
+        el('p', { class: 'sub' }, `As MMS wrote it, for ${when(r.validFrom)} to ${when(r.validTo)}; nearest of MMS’s regional forecasts${r.km >= 5 ? `, ${r.km} km away` : ''}.`),
+      ]
+    : [];
+  return el('section', { class: 'mms-sec', 'aria-label': 'From the Maldives Meteorological Service' }, ...sea, ...fcBlock, ...regional);
 }
 
 function readout(d: IslandData, i: number): HTMLElement {
@@ -513,7 +593,7 @@ function chartBlock(d: IslandData, layer: 'decision' | 'analysis', scores?: Scor
 }
 
 const FOOTNOTES = [
-  'Shading marks hours that cross a threshold: wind 50 km/h or more, rain 10 mm/h or more. No shading does not mean no hazard.',
+  'Shading marks hours that cross a threshold: wind 50 km/h or more; rain at an MMS level, when at least 1 in 3 models reach 50 mm in 1 h or 80 mm in 6 h within 3 hours, here or in a neighbouring grid cell. No shading does not mean no hazard.',
   'Wind is a 10-minute mean at 10 m from the blend of the trusted forecast models; storm categories use the agency’s own averaging at the storm centre.',
   'Sea level is the wave model’s tide and surge plus wave setup on the reef, estimated as 0.15 × wave height; surf beat is not included. Flood lines for each island are not set yet, so sea raises an island to level 1 at most (long swell at high tide).',
 ];
@@ -617,7 +697,12 @@ function towards(a: { lat: number; lon: number }, b: { lat: number; lon: number 
   const r = Math.PI / 180;
   const y = Math.sin((b.lon - a.lon) * r) * Math.cos(b.lat * r);
   const x = Math.cos(a.lat * r) * Math.sin(b.lat * r) - Math.sin(a.lat * r) * Math.cos(b.lat * r) * Math.cos((b.lon - a.lon) * r);
-  const c = COMPASS[Math.round((((Math.atan2(y, x) / r) + 360) % 360) / 22.5) % 16]!;
+  return compass(Math.atan2(y, x) / r);
+}
+
+/** A bearing in degrees as a direction word ("west-southwest"). */
+function compass(deg: number): string {
+  const c = COMPASS[Math.round(((deg + 360) % 360) / 22.5) % 16]!;
   const w = [...c].map((k) => WORD[k] ?? k);
   return w.length === 3 ? `${w[0]}-${w[1]}${w[2]}` : w.join('');
 }
@@ -646,33 +731,45 @@ function cycloneSection(h: Home): HTMLElement | null {
   const now = st?.track[0];
   if (!st || !now) return null;
   const name = stormName(st);
+  // IMD's name first, the approximate US category in brackets.
+  const us = (code: string | null | undefined) => st.scale.find((c) => c.code === code)?.usEquivalent ?? null;
+  const cat = (code: string | null | undefined) => `${catName(st.agency, code)}${us(code) ? ` (${us(code) ?? ''})` : ''}`;
+  // IMD's bulletin headline can be newer than its track: the stage it names is the current one.
+  // The ladder is on the leading agency's scale; IMD's stage only marks it when IMD leads.
+  const curCode = st.agency === 'IMD' && st.stageNow ? st.stageNow.category : now.category;
+  const curFrom = st.stageNow ? (st.stages.find((g) => g.code === st.stageNow?.category && !g.forecast)?.from ?? st.stageNow.seenAt) : null;
+  // Both agencies' current strength, each on its own scale (never converted): IMD 3-minute, JTWC 1-minute.
+  const imdNow = st.agency === 'IMD' ? now : undefined;
+  const imdWind = imdNow?.windRangeKmh ? `${imdNow.windRangeKmh[0]}–${imdNow.windRangeKmh[1]}` : imdNow?.windKmh ? String(imdNow.windKmh) : '';
+  const jn = st.agency === 'JTWC' ? { kmh: now.windKmh, category: now.category ?? '' } : st.jtwc?.now;
+  const jtT = st.agency === 'JTWC' ? now.t : st.jtwc?.advisory.baseTime;
+  const jtNowText = jn && jtT ? ` On JTWC’s US scale it is a ${catName('JTWC', jn.category)}${jn.kmh ? `, ${jn.kmh} km/h` : ''} (JTWC, ${hhmm(jtT)}).` : '';
+  const satNow = (st.satellite?.points ?? []).filter((p) => p.windKmh !== null).slice(-1)[0];
   type Step = { t: number; agency: string | null; code: string | null; text: string; kind: 'observed' | 'now' | 'forecast' };
   const steps: Step[] = [];
-  // Best track winds are JTWC's 1-minute means; say so when the latest advisory is another agency's.
-  const tagJ = st.agency !== 'JTWC' ? ' (JTWC)' : '';
   const kmh = (v: number | null) => (v ? `, ${v} km/h` : '');
-  const past = st.best.filter((b) => b.t < now.t);
-  if (past[0]) steps.push({ t: past[0].t, agency: 'JTWC', code: past[0].category, text: `Formed as a ${catName('JTWC', past[0].category)}${kmh(past[0].windKmh)}${tagJ}`, kind: 'observed' });
-  for (let i = 1; i < past.length; i++) {
-    const a = past[i - 1]!;
-    const b = past[i]!;
-    if (a.category !== b.category) steps.push({ t: b.t, agency: 'JTWC', code: b.category, text: `${(b.windKmh ?? 0) > (a.windKmh ?? 0) ? 'Strengthened' : 'Weakened'} to ${catName('JTWC', b.category)}${kmh(b.windKmh)}${tagJ}`, kind: 'observed' });
-  }
-  const last2 = past.slice(-1)[0];
-  const move = last2 && now.t > last2.t ? { dir: towards(last2, now), kmh: Math.round(kmBetween(last2, now) / ((now.t - last2.t) / H)) } : null;
-  steps.push({ t: now.t, agency: st.agency, code: now.category, text: `Now ${catName(st.agency, now.category)}${kmh(now.windKmh)}${move ? `, moving ${move.dir} at ${move.kmh} km/h` : ''}`, kind: 'now' });
-  for (let i = 1; i < st.track.length; i++) {
-    const a = st.track[i - 1]!;
-    const b = st.track[i]!;
-    if (a.category !== b.category) steps.push({ t: b.t, agency: st.agency, code: b.category, text: `${(b.windKmh ?? 0) > (a.windKmh ?? 0) ? 'Strengthens' : 'Weakens'} to ${catName(st.agency, b.category)}${kmh(b.windKmh)}`, kind: 'forecast' });
-  }
+  // Stages are the leading agency's own: IMD's official ones for the Maldives when it has issued them.
+  st.stages.forEach((g, i) => {
+    const verb = i === 0 ? (g.forecast ? 'Forms as' : 'Formed as') : g.forecast ? 'Becomes' : 'Became';
+    steps.push({ t: g.from, agency: st.agency, code: g.code, text: `${verb} a ${cat(g.code)}${g.basis === 'bulletin' ? ` (IMD bulletin, by ${hhmm(g.from)})` : ''}`, kind: g.forecast ? 'forecast' : 'observed' });
+  });
+  // The agency's stated motion first: a re-analysed fix makes a speed worked out from positions jump.
+  const last2 = st.best.filter((b) => b.t < now.t).slice(-1)[0];
+  const move = st.motionNow
+    ? { dir: compass(st.motionNow.bearingDeg), kmh: st.motionNow.kmh }
+    : last2 && now.t > last2.t
+      ? { dir: towards(last2, now), kmh: Math.round(kmBetween(last2, now) / ((now.t - last2.t) / H)) }
+      : null;
+  // An agency's newest position can be hours old (IMD's track page lags its bulletins): say whose and when.
+  const stale = Date.now() / 1000 - now.t > 3 * H;
+  steps.push({ t: now.t, agency: st.agency, code: now.category, text: `${stale ? `${st.agency}’s latest position:` : 'Now'} ${cat(now.category)}${kmh(now.windKmh)}${move ? `, moving ${move.dir} at ${move.kmh} km/h` : ''}`, kind: 'now' });
   const cp = closestPass(st, h.isl);
   if (cp && cp.t > now.t) {
     const at = st.track.reduce((m, p) => (Math.abs(p.t - cp.t) < Math.abs(m.t - cp.t) ? p : m));
     steps.push({ t: cp.t, agency: st.agency, code: at.category, text: `Closest to the Maldives: ${Math.round(cp.km)} km from ${cp.island}`, kind: 'forecast' });
   }
   const end = st.track[st.track.length - 1];
-  if (end && end !== now && !steps.some((x) => x.t === end.t)) steps.push({ t: end.t, agency: st.agency, code: end.category, text: `End of the forecast: ${catName(st.agency, end.category)}${kmh(end.windKmh)}`, kind: 'forecast' });
+  if (end && end !== now && !steps.some((x) => x.t === end.t)) steps.push({ t: end.t, agency: st.agency, code: end.category, text: `End of the forecast: ${cat(end.category)}${kmh(end.windKmh)}`, kind: 'forecast' });
   steps.sort((a, b) => a.t - b.t);
   // Short by design: keep formation, now and what comes; drop the oldest middle changes.
   while (steps.length > 8) steps.splice(1, 1);
@@ -682,7 +779,7 @@ function cycloneSection(h: Home): HTMLElement | null {
   const peak = st.track.reduce((m, p) => ((p.windKmh ?? 0) > (m.windKmh ?? 0) ? p : m), now);
   // Full rows up to one category above the forecast peak; the rest fold into one "not forecast" row,
   // and the ladder grows by itself when a warning raises the peak.
-  const nowIdx = st.scale.findIndex((c) => c.code === now.category);
+  const nowIdx = st.scale.findIndex((c) => c.code === curCode);
   const peakIdx = Math.max(nowIdx, st.scale.findIndex((c) => c.code === peak.category));
   const shown = st.scale.slice(0, peakIdx + 2);
   const folded = st.scale.slice(peakIdx + 2);
@@ -691,7 +788,52 @@ function cycloneSection(h: Home): HTMLElement | null {
     el('li', { class: cls }, el('span', { class: `lad-chip ${chip}` }), el('span', { class: 'lad-name' }, ...label), el('span', { class: 'lad-wind num' }, wind), el('span', { class: 'lad-danger' }, danger));
   const top = folded[0];
   // Only what an agency publishes: no percentages of our own making.
-  const outlook = peak !== now ? `${st.agency}’s official forecast: ${catName(st.agency, peak.category)}${peak.windKmh ? ` (${peak.windKmh} km/h)` : ''} on ${dayPart(peak.t)}.` : '';
+  const official = st.agency === 'IMD' ? 'IMD’s official forecast' : `${st.agency}’s forecast`;
+  // The forecast peak in the agency's own words, and whether it reaches the next category up. The
+  // category is the one the agency states for that point, never renamed by comparing numbers.
+  const bulletin = st.agency === 'IMD' && st.advisory?.number.startsWith('NB') ? ` (bulletin No. ${Number(st.advisory.number.slice(2))})` : '';
+  const peakWind = peak.windRangeKmh ? `${peak.windRangeKmh[0]}–${peak.windRangeKmh[1]} km/h` : peak.windKmh ? `${peak.windKmh} km/h` : '';
+  const above = st.scale[st.scale.findIndex((c) => c.code === peak.category) + 1];
+  const outlook =
+    peak !== now
+      ? `${official}${bulletin}: peak ${cat(peak.category)}${peakWind ? `, ${peakWind}` : ''}${peak.gustKmh ? ` gusting to ${peak.gustKmh} km/h` : ''}, on ${dayPart(peak.t)}.${
+          above && peak.category ? ` It does not forecast a ${above.name} (${above.minKmh} km/h or more${st.agency === 'IMD' ? ' on IMD’s 3-minute scale' : ''}).` : ''
+        }`
+      : '';
+  const jt = st.agency !== 'JTWC' ? st.jtwc : null;
+  // JTWC rates confidence per forecast period; the lowest one is the honest summary.
+  const lowest = (xs: { level: string }[] | undefined) => (xs?.length ? (['LOW', 'MEDIUM', 'HIGH'].find((l) => xs.some((x) => x.level === l)) ?? null) : null);
+  const strengthConf = lowest(jt?.confidence?.intensity);
+  const trackConf = lowest(jt?.confidence?.track);
+  const catAt = (kmh: number) => [...st.scale].reverse().find((c) => kmh >= c.minKmh);
+  const kt2kmh = (kt: number) => Math.round(kt * 1.852);
+  const jtwcBlock = jt
+    ? el(
+        'div',
+        { class: 'jtwc' },
+        el(
+          'p',
+          {},
+          `JTWC (US Navy): peak ${jt.peakKmh ? `${jt.peakKmh} km/h` : 'not given'}${jt.category ? `, ${catName('JTWC', jt.category)} on the US scale` : ''}. Its winds are 1-minute averages, so they read higher than IMD’s 3-minute ones.`,
+          strengthConf || trackConf ? ` JTWC’s confidence: ${[strengthConf && `strength ${strengthConf.toLowerCase()}`, trackConf && `track ${trackConf.toLowerCase()}`].filter(Boolean).join(', ')}.` : '',
+        ),
+        jt.modelPeaks?.length
+          ? el(
+              'p',
+              { class: 'sub' },
+              'Peak strength in each model, as JTWC lists them: ',
+              ...jt.modelPeaks.flatMap((m, i) => {
+                const lo = kt2kmh(m.kt);
+                const c = catAt(lo);
+                return [
+                  i ? ' · ' : '',
+                  el('span', { class: 'mpeak' }, el('span', { class: `lad-chip ${catClass(st.agency, c?.code)}` }), `${m.atLeast ? 'over ' : ''}${lo}${m.ktHigh ? `–${kt2kmh(m.ktHigh)}` : ''} km/h (${MODEL_NAME[m.model] ?? m.model})`),
+                ];
+              }),
+            )
+          : null,
+      )
+    : null;
   const ladder = el(
     'ol',
     { class: 'ladder', 'aria-label': `${st.agency} storm categories, strongest first` },
@@ -703,7 +845,7 @@ function cycloneSection(h: Home): HTMLElement | null {
       return row(
         i === nowIdx ? 'on' : '',
         catClass(st.agency, c.code),
-        [c.name, i === nowIdx ? el('span', { class: 'tl-tag now' }, 'now') : null, peak !== now && i === peakIdx ? el('span', { class: 'tl-tag' }, `forecast peak, ${dayPart(peak.t)}`) : null],
+        [c.name, c.usEquivalent ? el('span', { class: 'lad-us' }, ` (${c.usEquivalent})`) : null, i === nowIdx ? el('span', { class: 'tl-tag now' }, 'now') : null, peak !== now && i === peakIdx ? el('span', { class: 'tl-tag' }, `forecast peak, ${dayPart(peak.t)}`) : null],
         range(c),
         i > peakIdx ? `Only if it strengthens more than forecast. ${danger}` : danger,
       );
@@ -716,11 +858,16 @@ function cycloneSection(h: Home): HTMLElement | null {
     el(
       'p',
       { class: 'lead' },
-      `${name} is a ${catName(st.agency, now.category)}${now.windKmh ? `, ${now.windKmh} km/h near its centre` : ''}.`,
+      curFrom !== null
+        ? `${name} is a ${st.stageNow?.name ?? ''} on IMD’s scale${imdWind ? `, ${imdWind} km/h` : ''} (IMD, ${st.agency === 'IMD' ? hhmm(now.t) : `since ${dayDate(curFrom)} ${hhmm(curFrom)}`}).${jtNowText}${st.agency !== 'IMD' ? ' JTWC’s warning is newer, so its track and forecast are used below.' : st.jtwc ? ' IMD’s bulletin is newer, so its track and forecast are used below.' : ''}`
+        : `${name} is a ${cat(now.category)}${now.windKmh ? `, ${now.windKmh} km/h near its centre` : ''}${stale ? ` (${st.agency}, ${hhmm(now.t)})` : ''}.`,
+      satNow ? ` Latest satellite estimate: ${satNow.windKmh} km/h at ${hhmm(satNow.t)} (CIMSS, 1-minute wind, unofficial).` : '',
       cp && cp.t > now.t ? ` Closest to the Maldives on ${dayPart(cp.t)}: ${Math.round(cp.km)} km from ${cp.island}.` : '',
     ),
+    st.surge ? el('p', { class: 'surge' }, el('strong', {}, `IMD storm-surge warning${st.surge.issuedAt ? ` (${dayDate(st.surge.issuedAt)} ${hhmm(st.surge.issuedAt)})` : ''}: `), `“${st.surge.sentence}”`) : null,
     el('h3', {}, 'How strong it is, and how strong it may get'),
     outlook ? el('p', {}, outlook) : null,
+    jtwcBlock,
     ladder,
     el('h3', {}, 'Timeline'),
     el(
@@ -732,20 +879,37 @@ function cycloneSection(h: Home): HTMLElement | null {
           { class: `tl-${x.kind}` },
           el('span', { class: `tl-dot ${catClass(x.agency, x.code)}` }),
           el('span', { class: 'tl-when' }, `${dayDate(x.t)}, ${hhmm(x.t)}`),
-          el('span', { class: 'tl-text' }, x.text, x.kind === 'forecast' ? el('span', { class: 'tl-tag' }, 'forecast') : null, x.kind === 'now' ? el('span', { class: 'tl-tag now' }, 'now') : null),
+          el('span', { class: 'tl-text' }, x.text, x.kind === 'forecast' ? el('span', { class: 'tl-tag' }, 'forecast') : null, x.kind === 'now' ? el('span', { class: 'tl-tag now' }, Date.now() / 1000 - x.t > 3 * H ? 'latest' : 'now') : null),
         ),
       ),
     ),
     others.length ? el('p', { class: 'sub' }, `Also active: ${others.join('; ')}.`) : null,
     el(
       'p',
+      { class: 'sub who' },
+      el('strong', {}, 'Who says what. '),
+      el('strong', {}, 'IMD'),
+      ' (India Meteorological Department, New Delhi) is the World Meteorological Organization’s official cyclone centre for the Maldives region; it names the storm and sets its official category. ',
+      el('strong', {}, 'MMS'),
+      ' (Maldives Meteorological Service) issues the alerts for the Maldives, based on IMD. ',
+      el('strong', {}, 'JTWC'),
+      ' (the US Navy’s Joint Typhoon Warning Center) tracks every storm and updates its warning every 6 hours, on the US scale. ',
+      el('strong', {}, 'CIMSS'),
+      ' (University of Wisconsin) estimates strength from satellite images every 30 minutes; unofficial.',
+    ),
+    el(
+      'p',
       { class: 'sub explain' },
-      `Categories are ${st.agency === 'JTWC' ? 'JTWC’s, on 1-minute average winds near the centre. The official scale for the Maldives is IMD’s, on 3-minute winds, which read lower; this app does not read IMD’s bulletins yet. ' : `${st.agency}’s, by the wind near the centre. `}`,
+      `Categories are ${st.agency === 'IMD' ? 'IMD’s (RSMC New Delhi, the official centre for the Maldives), on 3-minute average winds near the centre. ' : st.agency === 'JTWC' ? 'JTWC’s (US scale, 1-minute average winds near the centre), because JTWC’s warning is newer than IMD’s published track. The official scale for the Maldives is IMD’s, on 3-minute winds, which read lower. ' : `${st.agency}’s, by the wind near the centre. `}`,
+      st.scale.some((c) => c.usEquivalent) ? 'US categories in brackets are approximate: the US scale uses 1-minute winds. ' : '',
       'The danger column is near the centre. What each island gets is its impact level, below. ',
       more,
     ),
   );
 }
+
+// JTWC's model codes in plain names.
+const MODEL_NAME: Record<string, string> = { GDMI: 'Google DeepMind', GFS: 'GFS, US', ECMWF: 'ECMWF, Europe', 'HAFS-A': 'HAFS-A, US', HWRF: 'HWRF, US', RIPA: 'rapid-strengthening aids' };
 
 // What the wind near the centre does: by colour band, so it reads the same on every agency's scale,
 // with JTWC's Saffir-Simpson steps spelled out because they share bands.
@@ -809,16 +973,25 @@ function whereSection(h: Home, phone: boolean): HTMLElement {
   if (prefs.mapHour < nowI || prefs.mapHour > endI) prefs.mapHour = nowI;
   const pathHolder = el('div', { class: 'map-holder' });
   const islHolder = el('div', { class: 'map-holder' });
+  const pathCredit = el('p', { class: 'map-credit' });
+  const islCredit = el('p', { class: 'map-credit' });
+  const drawPath = () => {
+    const w = Math.round(pathHolder.clientWidth);
+    if (w < 240) return;
+    pathHolder.replaceChildren(stormPathMap(h.storms, h.isl, w, prefs.satellite));
+    pathCredit.replaceChildren(...mapCredit(prefs.satellite));
+  };
   let pathW = 0;
   onResize(pathHolder, () => {
-    const w = Math.round(pathHolder.clientWidth);
-    if (w < 240 || w === pathW) return;
-    pathW = w;
-    pathHolder.replaceChildren(stormPathMap(h.storms, h.isl, w));
+    if (Math.round(pathHolder.clientWidth) === pathW) return;
+    pathW = Math.round(pathHolder.clientWidth);
+    drawPath();
   });
   const drawIsl = () => {
     const w = Math.round(islHolder.clientWidth);
-    if (w >= 240) islHolder.replaceChildren(islandsMap({ isl: h.isl, storms: h.storms, times, hour: prefs.mapHour, width: w, phone, mine: h.mine }));
+    if (w < 240) return;
+    islHolder.replaceChildren(islandsMap({ isl: h.isl, storms: h.storms, times, hour: prefs.mapHour, width: w, phone, mine: h.mine, sat: prefs.satellite }));
+    islCredit.replaceChildren(...mapCredit(prefs.satellite));
   };
   let islW = 0;
   onResize(islHolder, () => {
@@ -834,17 +1007,31 @@ function whereSection(h: Home, phone: boolean): HTMLElement {
     label.textContent = at(prefs.mapHour);
     drawIsl();
   });
+  // Off by default: the photo layer loads from EOX's tile server, which then sees the viewer's IP address.
+  const base = el('div', { class: 'segmented map-base', role: 'group', 'aria-label': 'Map background' });
+  for (const [sat, lab] of [[false, 'Map'], [true, 'Satellite']] as const) {
+    const b = el('button', { 'aria-pressed': prefs.satellite === sat ? 'true' : 'false' }, lab);
+    b.addEventListener('click', () => {
+      prefs.satellite = sat;
+      for (const x of base.children) x.setAttribute('aria-pressed', x === b ? 'true' : 'false');
+      if (st) drawPath();
+      drawIsl();
+    });
+    base.append(b);
+  }
   const summary = stormPathSummary(h.storms);
   return el(
     'section',
     { class: 'all-sec', 'aria-label': 'Where' },
-    el('h2', {}, 'Where'),
+    el('div', { class: 'sec-head' }, el('h2', {}, 'Where'), base),
     st ? el('h3', {}, `${stormName(st)}’s path`) : null,
     st && summary ? el('p', { class: 'sub' }, summary) : null,
     st ? pathHolder : null,
+    st ? pathCredit : null,
     st ? stormPathLegend(h.storms) : null,
     el('h3', {}, 'Islands'),
     islHolder,
+    islCredit,
     el('p', { class: 'sub' }, 'Dots and atolls show our impact level at the chosen hour; unaffected islands have no dot. Each label gives the worst window and the hours until it starts; ↑ got worse and ↓ improved since the previous forecast. Ringed dots are your places. Select an island to open it.'),
     el('div', { class: 'slider' }, label, slider, el('span', { class: 'sub' }, when(times[endI]!))),
   );
@@ -907,6 +1094,7 @@ async function islandScreen(id: string) {
       el('h2', { class: 'details-h' }, 'Details'),
       ...stormRows(d),
       figures(d),
+      mmsSection(d),
       notes(),
     ),
   );
@@ -958,7 +1146,7 @@ async function deskIsland(id: string) {
     el('nav', { class: 'crumbs', 'aria-label': 'Breadcrumb' }, el('a', { href: '/', 'data-nav': true, class: 'pill-btn' }, '‹ All islands'), el('span', { class: 'sub' }, '›'), el('span', { class: 'here' }, d.island.name)),
     el('section', { class: 'cols', 'aria-label': d.island.name }, el('div', { class: 'col' }, mmsLine(d), heading(d, 'big'), impactMeter(d)), el('div', { class: 'col' }, updateCard(d))),
     chartBlock(d, 'decision', undefined, `${d.island.name} · ${chartTitle(d).replace(/^T/, 't')}`),
-    el('section', { class: 'details', 'aria-label': 'Details' }, el('h2', {}, 'Details'), el('div', { class: 'narrow' }, ...stormRows(d), figures(d)), notes()),
+    el('section', { class: 'details', 'aria-label': 'Details' }, el('h2', {}, 'Details'), el('div', { class: 'narrow' }, ...stormRows(d), figures(d), mmsSection(d)), notes()),
     el(
       'section',
       { id: 'analysis', class: 'details', 'aria-label': 'Analysis' },

@@ -144,6 +144,8 @@ export interface StormView {
   inside: Record<'34' | '50' | '64', Span[]>;
   scale: { code: string; name: string; minKmh: number }[];
   strength: { t: number; kmh: number; kind: 'observed' | 'forecast' }[];
+  /** CIMSS satellite estimates (1-minute wind), unofficial. */
+  satellite?: { t: number; kmh: number }[];
   categoryChanges: { t: number; from: string; to: string; toCode: string; kind: 'observed' | 'forecast' }[];
   rapid: { start: number; end: number; riseKmh: number }[];
   distance: { t: number; km: number }[];
@@ -155,6 +157,8 @@ export interface Issue {
   asOf: number;
   wind: (number | null)[];
   rain: (number | null)[];
+  /** Wettest nearby 6-h total that 1 in 3 models reach (absent from a server not yet restarted). */
+  rain6?: (number | null)[];
   sea: (number | null)[];
   peakWind: { v: number; t: number } | null;
   worstStart: number | null;
@@ -183,12 +187,40 @@ export interface IslandData {
     boats: number[];
     swellFlood: number[];
   };
+  /** Rain judged per model (server calc/levels.ts); absent from a server not yet restarted. */
+  rain?: RainView;
   models: { model: string; label: string; tier: Tier; wind: (number | null)[]; rain: (number | null)[] }[];
   waveModels: string[];
   issues: Issue[];
   measured: { station: string; name: string | null; km: number; wind: { t: number; v: number }[]; gust: { t: number; v: number }[]; mslp: { t: number; v: number }[] } | null;
   pressureTrend: { now: number; change3h: number; at: number } | null;
   gauge: { station: string; km: number; points: { t: number; v: number }[]; note: string } | null;
+  /** From MMS's open feed (server sources/mms.ts); absent from a server not yet restarted. */
+  mms?: MmsView;
+}
+type MmsWords = { weather: string; wind: string; sea: string; wave_height: string; advisory: string };
+export interface MmsView {
+  seaLevel: { station: string; name: string; km: number; t: number | null; level: number | null; residual: number | null; stale: boolean; nextHigh: { t: number; level: number } | null } | null;
+  forecast: { mmsId: string; label: string; model: string; runTime: number; fetchedAt: number; steps: { t: number; hours: number; rainMm: number | null; chance: number | null; windKmh: number | null; dirDeg: number | null }[] } | null;
+  forecastWhyNot: string | null;
+  regional: { region: string; km: number; validFrom: number; validTo: number; fetchedAt: number; en: MmsWords; dv: Partial<MmsWords> | null } | null;
+}
+export interface RainView {
+  /** MMS rain level per hour: the highest that at least 1 in 3 models reach. */
+  level: number[];
+  reach: number[];
+  of: number[];
+  /** Wettest 1-h and 6-h totals within 3 h and one grid cell, as reached by 1 in 3 models. */
+  wet1h: (number | null)[];
+  wet6h: (number | null)[];
+  /** Share of models crossing each MMS line, per hour. */
+  chance: { hours: 1 | 6; mm: number; level: number; p: (number | null)[] }[];
+  chanceAny: (number | null)[];
+  cells: number;
+  /** 1 where heavy rain coincides with high tide (a flag, not a level). */
+  highTide: number[];
+  outlook: { kind: 'burst' | 'steady'; highTide: boolean } | null;
+  past: { mm24: number; mm72: number; measuredHours: number; since: number; gauge: { name: string; km: number } | null };
 }
 export type Hazard = 'storm' | 'wind' | 'gust' | 'rain' | 'sea';
 /** What set an island's level at the first hour of its worst window. */
@@ -202,6 +234,7 @@ export interface LevelReason {
   gust: number | null;
   rain1h: number | null;
   rain6h: number | null;
+  rainModels?: { n: number; of: number };
 }
 export interface IslandSummary {
   id: string;
@@ -236,15 +269,40 @@ export interface MapStorm {
   basin: string;
   agency: string | null;
   advisory: { number: string; baseTime: number } | null;
-  track: { t: number; tau: number; lat: number; lon: number; windKmh: number | null; category: string | null; galeKm: number | null }[];
+  track: { t: number; tau: number; lat: number; lon: number; windKmh: number | null; category: string | null; galeKm: number | null; speedKmh: number | null; windRangeKmh?: [number, number] | null; gustKmh?: number | null }[];
   earlier: { baseTime: number; points: { t: number; lat: number; lon: number }[] }[];
-  /** Best track: JTWC fixes since formation; category on JTWC's scale. */
-  best: { t: number; lat: number; lon: number; windKmh: number | null; category: string | null }[];
+  /** Observed track of the leading agency (IMD's or JTWC's best track); category on its scale. */
+  best: { t: number; lat: number; lon: number; windKmh: number | null; category: string | null; speedKmh: number | null }[];
+  /** Forward motion over at least 6 h of observed track. */
+  motionNow?: { kmh: number; bearingDeg: number; from: number; to: number; source?: string } | null;
   /** Radius 80% of ensemble members fall within, per forecast point (null: too few members). */
   cone: { t: number; km: number | null }[];
   /** The agency's categories in km/h. */
-  scale: { code: string; name: string; minKmh: number; maxKmh: number | null }[];
+  /** usEquivalent: the US (Saffir-Simpson) categories the row overlaps, approximate; null when JTWC leads. */
+  scale: { code: string; name: string; minKmh: number; maxKmh: number | null; usEquivalent: string | null }[];
+  /** Each change of stage on the leading agency's scale: observed, then forecast. */
+  /** basis 'bulletin': seen in IMD's bulletin headline; `from` is when this app first saw it. */
+  stages: { code: string; name: string; from: number; basis: 'observed' | 'bulletin' | 'forecast'; forecast: boolean }[];
+  /** JTWC's view when another agency leads: its peak, confidence and the models' peaks from its forecaster discussion. */
+  jtwc: {
+    advisory: { number: string; baseTime: number };
+    now?: { kmh: number | null; category: string } | null;
+    peakKmh: number | null;
+    category: string | null;
+    confidence: { track: JtwcConf[]; intensity: JtwcConf[] } | null;
+    modelPeaks: { model: string; kt: number; ktHigh: number | null; atLeast: boolean }[] | null;
+  } | null;
+  galeSource?: 'JTWC' | null;
+  /** IMD's storm-surge warning from its latest bulletin, quoted. */
+  surge?: { minM: number | null; maxM: number | null; where: string | null; sentence: string; issuedAt: number | null } | null;
+  /** CIMSS satellite estimates (1-minute wind), unofficial: never the category. */
+  satellite?: { source: 'CIMSS ADT'; windAvgMin: number; points: { t: number; windKmh: number | null; mslp: number | null }[] } | null;
+  /** IMD's current stage from its latest bulletin headline, newer than its track page can be. */
+  stageNow?: { category: string; name: string; seenAt: number; source: 'IMD' } | null;
+  /** IMD's likelihood wording as MMS's cyclone alert quotes it, with IMD's % band for each term. */
+  outlook?: { source: 'MMS'; issuedAt: number; url: string; statements: { term: string; minPct: number; maxPct: number; category: string | null; sentence: string }[] } | null;
 }
+type JtwcConf = { fromH: number; toH: number; level: 'HIGH' | 'MEDIUM' | 'LOW' };
 export interface Score {
   model: string;
   label: string;

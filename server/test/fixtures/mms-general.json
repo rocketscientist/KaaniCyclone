@@ -1,0 +1,114 @@
+{
+ "forecasts": [
+  {
+   "station": "Hulhule",
+   "station_dv": "ހުޅުލެ",
+   "latitude": 4.1755,
+   "longitude": 73.5093,
+   "valid_from": "2026-12-09T10:00:00+05:00",
+   "valid_to": "2026-12-10T10:00:00+05:00",
+   "en": {
+    "weather": "Scattered showers and few thunderstorms expected.",
+    "wind": "Northwest / northerly at 8 – 18 miles per hour. Winds may gust 35 miles per hour during showers",
+    "sea": "Moderate.",
+    "wave_height": "3 – 6 feet.",
+    "advisory": "Nil."
+   },
+   "dv": {
+    "weather": "އެކިހިސާބަށް ވިއްސާރަކުރާނެ އަދި ބައެއް ރަށްތަކަށް ގުގުރުން އެކަށީގެންވޭ  .",
+    "wind": "ހުޅަނގުއުތުރާއި އުތުރުން ގަޑިއަކު 8 މޭލާއި 18 މޭލާ ދެމެދުގެ ބާރުމިނުގައި ވައިޖެހޭނެ ވިލާގަނޑުގައި ގަޑިއަކު 35 މޭލަށް ވައި ގަދަވުން އެކަށީގެންވޭ.",
+    "sea": "އާދައިގެވަރަކަށް ގަދަވާނެ  .",
+    "wave_height": "3 – 6 ފޫޓު .",
+    "advisory": "ނެތް."
+   }
+  },
+  {
+   "station": "Hanimaadhoo",
+   "station_dv": "ހަނިމާދޫ",
+   "latitude": 6.7573,
+   "longitude": 73.1748,
+   "valid_from": "2026-12-09T10:00:00+05:00",
+   "valid_to": "2026-12-10T10:00:00+05:00",
+   "en": {
+    "weather": "Scattered showers and few thunderstorms expected.",
+    "wind": "Northwest / northerly at 8 – 18 miles per hour. Winds may gust 35 miles per hour during showers",
+    "sea": "Moderate.",
+    "wave_height": "3 – 6 feet.",
+    "advisory": "Nil."
+   },
+   "dv": {
+    "weather": "އެކިހިސާބަށް ވިއްސާރަކުރާނެ އަދި ބައެއް ރަށްތަކަށް ގުގުރުން އެކަށީގެންވޭ  .",
+    "wind": "ހުޅަނގުއުތުރާއި އުތުރުން ގަޑިއަކު 8 މޭލާއި 18 މޭލާ ދެމެދުގެ ބާރުމިނުގައި ވައިޖެހޭނެ ވިލާގަނޑުގައި ގަޑިއަކު 35 މޭލަށް ވައި ގަދަވުން އެކަށީގެންވޭ.",
+    "sea": "އާދައިގެވަރަކަށް ގަދަވާނެ  .",
+    "wave_height": "3 – 6 ފޫޓު .",
+    "advisory": "ނެތް."
+   }
+  },
+  {
+   "station": "Kadhdhoo",
+   "station_dv": "ކައްދޫ",
+   "latitude": 1.8585,
+   "longitude": 73.5226,
+   "valid_from": "2026-12-09T10:00:00+05:00",
+   "valid_to": "2026-12-10T10:00:00+05:00",
+   "en": {
+    "weather": "Scattered showers and few thunderstorms expected.",
+    "wind": "Northwest / northerly at 8 – 18 miles per hour. Winds may gust 35 miles per hour during showers",
+    "sea": "Moderate.",
+    "wave_height": "3 – 6 feet.",
+    "advisory": "Nil."
+   },
+   "dv": {
+    "weather": "އެކިހިސާބަށް ވިއްސާރަކުރާނެ އަދި ބައެއް ރަށްތަކަށް ގުގުރުން އެކަށީގެންވޭ  .",
+    "wind": "ހުޅަނގުއުތުރާއި އުތުރުން ގަޑިއަކު 8 މޭލާއި 18 މޭލާ ދެމެދުގެ ބާރުމިނުގައި ވައިޖެހޭނެ ވިލާގަނޑުގައި ގަޑިއަކު 35 މޭލަށް ވައި ގަދަވުން އެކަށީގެންވޭ.",
+    "sea": "އާދައިގެވަރަކަށް ގަދަވާނެ  .",
+    "wave_height": "3 – 6 ފޫޓު .",
+    "advisory": "ނެތް."
+   }
+  },
+  {
+   "station": "Kaadehdhoo",
+   "station_dv": "ކާޑެއްދޫ",
+   "latitude": 0.4881,
+   "longitude": 72.9948,
+   "valid_from": "2026-12-09T10:00:00+05:00",
+   "valid_to": "2026-12-10T10:00:00+05:00",
+   "en": {
+    "weather": "Scattered showers and few thunderstorms expected.",
+    "wind": "Northwest / northerly at 8 – 18 miles per hour. Winds may gust 35 miles per hour during showers",
+    "sea": "Moderate.",
+    "wave_height": "3 – 6 feet.",
+    "advisory": "Nil."
+   },
+   "dv": {
+    "weather": "އެކިހިސާބަށް ވިއްސާރަކުރާނެ އަދި ބައެއް ރަށްތަކަށް ގުގުރުން އެކަށީގެންވޭ  .",
+    "wind": "ހުޅަނގުއުތުރާއި އުތުރުން ގަޑިއަކު 8 މޭލާއި 18 މޭލާ ދެމެދުގެ ބާރުމިނުގައި ވައިޖެހޭނެ ވިލާގަނޑުގައި ގަޑިއަކު 35 މޭލަށް ވައި ގަދަވުން އެކަށީގެންވޭ.",
+    "sea": "އާދައިގެވަރަކަށް ގަދަވާނެ  .",
+    "wave_height": "3 – 6 ފޫޓު .",
+    "advisory": "ނެތް."
+   }
+  },
+  {
+   "station": "Gan",
+   "station_dv": "ގަން",
+   "latitude": 0.696,
+   "longitude": 73.1556,
+   "valid_from": "2026-12-09T10:00:00+05:00",
+   "valid_to": "2026-12-10T10:00:00+05:00",
+   "en": {
+    "weather": "Scattered showers and few thunderstorms expected.",
+    "wind": "Northwest / northerly at 8 – 18 miles per hour. Winds may gust 35 miles per hour during showers",
+    "sea": "Moderate.",
+    "wave_height": "3 – 6 feet.",
+    "advisory": "Nil."
+   },
+   "dv": {
+    "weather": "އެކިހިސާބަށް ވިއްސާރަކުރާނެ އަދި ބައެއް ރަށްތަކަށް ގުގުރުން އެކަށީގެންވޭ  .",
+    "wind": "ހުޅަނގުއުތުރާއި އުތުރުން ގަޑިއަކު 8 މޭލާއި 18 މޭލާ ދެމެދުގެ ބާރުމިނުގައި ވައިޖެހޭނެ ވިލާގަނޑުގައި ގަޑިއަކު 35 މޭލަށް ވައި ގަދަވުން އެކަށީގެންވޭ.",
+    "sea": "އާދައިގެވަރަކަށް ގަދަވާނެ  .",
+    "wave_height": "3 – 6 ފޫޓު .",
+    "advisory": "ނެތް."
+   }
+  }
+ ]
+}

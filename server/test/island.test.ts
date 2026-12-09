@@ -25,3 +25,54 @@ test('storm "now" direction is the bearing to the current centre, not to closest
   assert.equal(v.now.bearingFromPlace, compass16(bearingDeg(male, { lat: 1.4, lon: 78.1 })));
   assert.equal(v.closest?.direction, 'S');
 });
+
+test('with IMD as the agency shown, gale windows still come from JTWC radii (IMD gives none)', () => {
+  const db = openMemoryDb();
+  const t0 = Date.UTC(2026, 11, 9, 12) / 1000;
+  const male = { lat: 4.17, lon: 73.51 };
+  db.prepare(`INSERT INTO storms (id, name, basin, first_seen, last_seen) VALUES ('IO062026', 'KAANI', 'NIO', ?, ?)`).run(t0, t0);
+  const adv = (agency: string, avg: number) =>
+    Number(db.prepare(`INSERT INTO advisories (agency, storm_id, number, base_time, fetched_at, wind_avg_min, raw) VALUES (?, 'IO062026', '6', ?, ?, ?, '')`).run(agency, t0, t0, avg).lastInsertRowid);
+  const ins = db.prepare('INSERT INTO advisory_points (advisory_id, tau, valid_time, lat, lon, vmax_kt, radii) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  const r = JSON.stringify({ '34': { NE: 120, SE: 120, SW: 120, NW: 120 } });
+  // Passes right over Malé 24 h on; JTWC has a 120 nm gale radius, IMD has no radii.
+  const j = adv('JTWC', 1);
+  const i = adv('IMD', 3);
+  for (const [a, radii] of [[j, r], [i, '{}']] as const) {
+    ins.run(a, 0, t0, 4.17, 76.5, 55, radii);
+    ins.run(a, 24, t0 + 24 * 3600, 4.17, 73.51, 60, radii);
+    ins.run(a, 48, t0 + 48 * 3600, 4.17, 70.5, 55, radii);
+  }
+  const [v] = stormViews(db, male, t0);
+  assert.equal(v?.agency, 'IMD');
+  assert.ok((v?.inside['34'].length ?? 0) > 0, 'Malé is inside the gale radius around +24 h');
+});
+
+test('an IMD bulletin and the IMD track page for the same time: the bulletin is used and the time listed once', () => {
+  const db = openMemoryDb();
+  const t0 = Date.UTC(2026, 11, 9, 15) / 1000;
+  const male = { lat: 4.17, lon: 73.51 };
+  db.prepare(`INSERT INTO storms (id, name, basin, first_seen, last_seen) VALUES ('IO062026', 'KAANI', 'NIO', ?, ?)`).run(t0 - 86400, t0);
+  const adv = (number: string, base: number, issued: number | null) =>
+    Number(
+      db
+        .prepare(`INSERT INTO advisories (agency, storm_id, number, base_time, issued_at, fetched_at, wind_avg_min, raw) VALUES ('IMD', 'IO062026', ?, ?, ?, ?, 3, '')`)
+        .run(number, base, issued, t0).lastInsertRowid,
+    );
+  const ins = db.prepare('INSERT INTO advisory_points (advisory_id, tau, valid_time, lat, lon, vmax_kt, radii) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  const pts = (a: number, base: number, kt: number) => {
+    ins.run(a, 0, base, 1.5, 77.8, kt, '{}');
+    ins.run(a, 24, base + 24 * 3600, 2, 74, kt, '{}');
+  };
+  pts(adv('5', t0 - 6 * 3600, null), t0 - 6 * 3600, 45);
+  // Bulletin inserted first, the track page's advisory for the same time after it (higher id).
+  pts(adv('NB18', t0, t0 + 3600), t0, 52);
+  pts(adv('6', t0, null), t0, 40);
+  const [v] = stormViews(db, male, t0);
+  assert.equal(v?.advisory.number, 'NB18');
+  assert.deepEqual(
+    v?.earlier.map((e) => e.baseTime),
+    [t0 - 6 * 3600],
+    'the track page’s copy of the bulletin time is not an “earlier forecast”',
+  );
+});

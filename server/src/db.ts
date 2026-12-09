@@ -56,7 +56,7 @@ CREATE TABLE IF NOT EXISTS forecast_series (
 CREATE INDEX IF NOT EXISTS fs_loc ON forecast_series (location_id, variable);
 
 CREATE TABLE IF NOT EXISTS observations (
-  source TEXT NOT NULL,           -- 'metar' | 'ioc'
+  source TEXT NOT NULL,           -- 'metar' | 'ioc' | 'mms' (rain_1h, rain_24h to 08:00 MVT)
   station TEXT NOT NULL,
   obs_time INTEGER NOT NULL,
   variable TEXT NOT NULL,
@@ -118,6 +118,38 @@ CREATE TABLE IF NOT EXISTS advisory_points (
   PRIMARY KEY (advisory_id, tau)
 ) WITHOUT ROWID;
 
+-- IMD's national bulletins (PDF), as read. A bulletin stored here is not downloaded again.
+CREATE TABLE IF NOT EXISTS imd_bulletins (
+  url TEXT PRIMARY KEY,
+  advisory_id INTEGER REFERENCES advisories(id), -- NULL when it had no forecast table
+  storm_id TEXT REFERENCES storms(id),
+  number TEXT,
+  issued_at INTEGER,
+  parsed TEXT NOT NULL,           -- JSON: forecast points with IMD's km/h ranges and stated stages, motion, surge
+  text TEXT NOT NULL,             -- the text read from the PDF
+  fetched_at INTEGER NOT NULL
+);
+
+-- IMD's bulletin headline stage of a storm: a row each time it changes, so a rise and fall both show.
+CREATE TABLE IF NOT EXISTS imd_stages (
+  id INTEGER PRIMARY KEY,
+  storm_id TEXT NOT NULL REFERENCES storms(id),
+  seen_at INTEGER NOT NULL,       -- when we first saw this stage in the headline (it carries no time)
+  category TEXT NOT NULL          -- IMD code
+);
+CREATE INDEX IF NOT EXISTS imd_stages_storm ON imd_stages (storm_id, seen_at);
+
+-- JTWC's prognostic reasoning for one of its warnings: forecaster confidence and the model peak envelope.
+CREATE TABLE IF NOT EXISTS advisory_reasoning (
+  advisory_id INTEGER PRIMARY KEY REFERENCES advisories(id),
+  confidence TEXT,                -- JSON {"track":[{"fromH":0,"toH":72,"level":"MEDIUM"}],"intensity":[...]}, NULL if not given
+  model_peaks TEXT,               -- JSON [{"model":"GFS","kt":65,"ktHigh":null,"atLeast":false}], NULL if not given
+  fetched_at INTEGER NOT NULL,
+  raw TEXT NOT NULL
+);
+
+-- Model forecast tracks from ATCF; also, at tau 0, the observed tracks 'BEST' (JTWC) and 'IMD_OBS' (IMD)
+-- and CIMSS satellite estimates 'ADT'.
 CREATE TABLE IF NOT EXISTS model_tracks (
   storm_id TEXT NOT NULL,
   model TEXT NOT NULL,

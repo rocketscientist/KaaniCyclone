@@ -3,7 +3,7 @@
 // and a text warning (gusts, pressure). Both are parsed as text, never executed.
 import type { DB } from '../db.ts';
 import { tx, markSource } from '../db.ts';
-import { fetchText } from '../net.ts';
+import { fetchText, FetchError } from '../net.ts';
 import { nowS, parseYmdh } from '../time.ts';
 
 const RSS = 'https://www.metoc.navy.mil/jtwc/rss/jtwc.rss';
@@ -81,6 +81,13 @@ export function parseTcw(code: string, text: string): ParsedTcw {
   };
 }
 
+/** The motion over the past 6 hours that a stored warning's .tcw header states, or null. */
+export function statedMotion(raw: string): { deg: number; kt: number } | null {
+  // 2026120912 06B KAANI 006 01 245 07 SATL 060  (the name is absent for unnamed systems)
+  const m = /^\d{10}\s+\d{2}[A-Z]\s+(?:[A-Z][A-Z-]*\s+)?\d{3}\s+\d{2}\s+(\d{3})\s+(\d{2,3})\s/m.exec(raw);
+  return m ? { deg: Number(m[1]), kt: Number(m[2]) } : null;
+}
+
 /** Gusts by forecast hour from the text warning, in order of appearance (analysis first). */
 export function parseGusts(text: string): number[] {
   return [...text.matchAll(/MAX SUSTAINED WINDS - (\d{3}) KT, GUSTS (\d{3}) KT/g)].map((m) => Number(m[2]));
@@ -89,6 +96,56 @@ export function parseGusts(text: string): number[] {
 export function parsePressure(text: string): number | null {
   const m = /MINIMUM CENTRAL PRESSURE AT \d{6}Z IS (\d{3,4}) MB/.exec(text);
   return m ? Number(m[1]) : null;
+}
+
+export interface Confidence {
+  fromH: number;
+  toH: number;
+  level: 'HIGH' | 'MEDIUM' | 'LOW';
+}
+
+export interface ModelPeak {
+  model: string;
+  kt: number;
+  ktHigh: number | null; // top of a range such as "80-85 KNOTS"
+  atLeast: boolean; // "OVER 115 KNOTS"
+}
+
+export interface Reasoning {
+  number: string | null;
+  confidence: { track: Confidence[]; intensity: Confidence[] } | null;
+  modelPeaks: ModelPeak[] | null;
+}
+
+/** The forecaster's confidence and the model peak envelope from a prognostic reasoning text. Missing parts are null. */
+export function parseProg(text: string): Reasoning {
+  const flat = text.replace(/\s+/g, ' ');
+  const conf: { track: Confidence[]; intensity: Confidence[] } = { track: [], intensity: [] };
+  for (const m of flat.matchAll(/\b(TRACK|INTENSITY) (\d{2,3})-(\d{2,3}) HR: (HIGH|MEDIUM|LOW)\b/g))
+    conf[m[1] === 'TRACK' ? 'track' : 'intensity'].push({ fromH: Number(m[2]), toH: Number(m[3]), level: m[4] as Confidence['level'] });
+  // e.g. "THE ENVELOPE OF PEAK INTENSITIES SPANS FROM 55 KNOTS (GDMI), TO ... 80-85 KNOTS (HAFS-A AND HWRF), AND OVER 115 KNOTS AMONG THE ... AIDS (RIPA)."
+  const env = /ENVELOPE OF PEAK INTENSIT\w* (.*?)\.(?:\s|\/|$)/.exec(flat)?.[1] ?? '';
+  const peaks: ModelPeak[] = [];
+  for (const m of env.matchAll(/(OVER |ABOVE |MORE THAN )?(\d{2,3})(?:\s*-\s*(\d{2,3}))?\s*(?:KNOTS|KTS)\b[^(\d]*?\(([^)]+)\)/g))
+    for (const model of m[4].split(/\s*(?:,|\/|\bAND\b)\s*/).filter(Boolean))
+      peaks.push({ model, kt: Number(m[2]), ktHigh: m[3] ? Number(m[3]) : null, atLeast: !!m[1] });
+  return {
+    number: /WARNING NR (\d+)/.exec(flat)?.[1] ?? null,
+    confidence: conf.track.length || conf.intensity.length ? conf : null,
+    modelPeaks: peaks.length ? peaks : null,
+  };
+}
+
+/** Store a prognostic reasoning against the JTWC warning it was written for, once. Returns rows stored. */
+export function storeReasoning(db: DB, stormId: string, text: string): number {
+  const r = parseProg(text);
+  const adv = db.prepare(`SELECT id FROM advisories WHERE agency = 'JTWC' AND storm_id = ? AND number = ?`).get(stormId, r.number) as { id: number } | undefined;
+  if (!adv) return 0;
+  return Number(
+    db
+      .prepare(`INSERT OR IGNORE INTO advisory_reasoning (advisory_id, confidence, model_peaks, fetched_at, raw) VALUES (?, ?, ?, ?, ?)`)
+      .run(adv.id, r.confidence && JSON.stringify(r.confidence), r.modelPeaks && JSON.stringify(r.modelPeaks), nowS(), text.slice(0, 200_000)).changes,
+  );
 }
 
 /** Storm key from the product code: io0626 -> IO062026, sh0527 -> SH052027 (season year). */
@@ -142,6 +199,21 @@ export async function syncJtwc(db: DB): Promise<{ storms: string[]; newAdvisorie
         for (const pt of p.points)
           ins.run(advId, pt.tau, p.baseTime + pt.tau * 3600, pt.lat, pt.lon, pt.vmaxKt, pt.gustKt, pt.tau === 0 ? mslp : null, JSON.stringify(pt.radii));
       });
+      const reasoned = db
+        .prepare(`SELECT 1 FROM advisories a JOIN advisory_reasoning r ON r.advisory_id = a.id WHERE a.agency = 'JTWC' AND a.storm_id = ? AND a.number = ?`)
+        .get(id, p.number);
+      if (!reasoned) {
+        // The reasoning can be posted after the warning; until it is, the next pass asks again. Its
+        // failures don't stop the warning, but show as their own source status.
+        try {
+          const stored = storeReasoning(db, id, await fetchText(`https://www.metoc.navy.mil/jtwc/products/${code}prog.txt`, { maxBytes: 512 * 1024 }));
+          added += stored;
+          markSource(db, 'jtwc-prog', stored > 0, { error: `${code}prog.txt is not for warning ${p.number} yet` });
+        } catch (e) {
+          if (!(e instanceof FetchError)) throw e;
+          markSource(db, 'jtwc-prog', false, { error: `${code}prog.txt: ${e.message}` });
+        }
+      }
     }
     markSource(db, 'jtwc', true, { dataTime: Number(db.prepare(`SELECT MAX(base_time) m FROM advisories WHERE agency='JTWC'`).get()!.m) || undefined });
     return { storms, newAdvisories: added };

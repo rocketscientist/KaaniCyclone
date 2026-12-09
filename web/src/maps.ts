@@ -2,6 +2,7 @@
 // since it formed, and the islands with their worst windows. Plain lat/lon projection: within ten
 // degrees of the equator the distortion is under 2%, so one scale serves both axes.
 import { COAST } from './coast.ts';
+import { ISLANDS, REEFS } from './outlines.ts';
 import { el, s, H, when, hhmm, dayShort, dayLong, dayDate, hourOfDay, cap, catClass, LEVEL_NAMES, type IslandSummary, type MapStorm } from './lib.ts';
 
 type LL = { lat: number; lon: number };
@@ -12,6 +13,7 @@ interface Pt extends LL {
   agency: string;
   code: string | null;
   observed: boolean;
+  speedKmh: number | null;
 }
 
 // Reference point for "the storm that matters": the middle of the atoll chain.
@@ -149,11 +151,20 @@ const ptClass = (p: { agency: string; code: string | null }) => catClass(p.agenc
 function pathOf(st: MapStorm): Pt[] {
   const agency = st.agency ?? 'JTWC';
   const t0 = st.track[0]?.t ?? Infinity;
-  // Best-track winds are JTWC's 1-minute means, so those points keep JTWC's categories.
-  const obs: Pt[] = st.best.filter((b) => b.t < t0).map((b) => ({ t: b.t, lat: b.lat, lon: b.lon, windKmh: b.windKmh, agency: 'JTWC', code: b.category, observed: true }));
-  const fc: Pt[] = st.track.map((p) => ({ t: p.t, lat: p.lat, lon: p.lon, windKmh: p.windKmh, agency, code: p.category, observed: p.tau === 0 }));
+  // The observed track is the leading agency's own (IMD's, or JTWC's best track), on its scale.
+  const obs: Pt[] = st.best.filter((b) => b.t < t0).map((b) => ({ t: b.t, lat: b.lat, lon: b.lon, windKmh: b.windKmh, agency, code: b.category, observed: true, speedKmh: b.speedKmh }));
+  const fc: Pt[] = st.track.map((p) => ({ t: p.t, lat: p.lat, lon: p.lon, windKmh: p.windKmh, agency, code: p.category, observed: p.tau === 0, speedKmh: p.speedKmh }));
   return [...obs, ...fc];
 }
+
+/** The point to draw at "now": IMD's bulletin headline can name a newer stage than its track's last point. */
+function current(st: MapStorm, p: Pt, t: number): Pt {
+  return st.stageNow && Math.abs(t - Date.now() / 1000) < 3 * H ? { ...p, agency: 'IMD', code: st.stageNow.category } : p;
+}
+
+const C16 = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+/** "moving SW at 13 km/h", from the observed motion. */
+const movingText = (st: MapStorm) => (st.motionNow ? `moving ${C16[Math.round(st.motionNow.bearingDeg / 22.5) % 16] ?? ''} at ${st.motionNow.kmh} km/h` : '');
 
 /** Position at time t along a timed path, or null outside it. */
 function posAt<T extends LL & { t: number }>(path: readonly T[], t: number): LL | null {
@@ -239,11 +250,72 @@ function atolls(isl: IslandSummary[], level: (r: IslandSummary) => number): Atol
   });
 }
 
-function drawAtolls(g: SVGGElement, f: Frame, isl: IslandSummary[], min: number, level: (r: IslandSummary) => number) {
-  for (const a of atolls(isl, level)) {
-    const [x, y] = f.P(a.lat, a.lon);
-    g.append(s('ellipse', { cx: x, cy: y, rx: Math.max(a.rx * f.k, min), ry: Math.max(a.ry * f.k, min), class: `ab ab-lv${a.level}` }, s('title', {}, `${a.name}: impact level ${a.level}, ${LEVEL_NAMES[a.level] ?? ''}`)));
+/** Real reef edges and island coastlines. Each reef ring joins the atoll of the island nearest it, so the reefs
+ * carry the atoll's impact tint and its tooltip. */
+function drawOutlines(g: SVGGElement, f: Frame, isl: IslandSummary[], level: (r: IslandSummary) => number) {
+  const ringD = (ring: [number, number][]) => `M${ring.map(([lon, lat]) => f.P(lat, lon).map(f1).join(',')).join('L')}Z`;
+  const lv = new Map(atolls(isl, level).map((a) => [a.name, a.level]));
+  const byAtoll = new Map<string, string[]>();
+  for (const ring of REEFS) {
+    const lon = ring.reduce((m, p) => m + p[0], 0) / ring.length;
+    const lat = ring.reduce((m, p) => m + p[1], 0) / ring.length;
+    // Squared degrees, not km: this runs for every reef on every slider step, and only the ordering matters.
+    let best = 0.5 ** 2;
+    let name = '';
+    for (const r of isl) {
+      const d = (r.lon - lon) ** 2 + (r.lat - lat) ** 2;
+      if (d < best) {
+        best = d;
+        name = r.atoll;
+      }
+    }
+    const ds = byAtoll.get(name) ?? [];
+    ds.push(ringD(ring));
+    byAtoll.set(name, ds);
   }
+  for (const [name, ds] of byAtoll) {
+    const l = lv.get(name) ?? 0;
+    g.append(s('path', { d: ds.join(''), class: `ab reef ab-lv${l}` }, name ? s('title', {}, `${name}: impact level ${l}, ${LEVEL_NAMES[l] ?? ''}`) : null));
+  }
+  g.append(s('path', { d: ISLANDS.map(ringD).join(''), class: 'isle' }));
+}
+
+// EOxCloudless 2024 (Sentinel-2), Web Mercator tiles; CC BY-NC-SA 4.0, credited on the map whenever it is shown. 2024, not
+// 2025: the 2025 mosaic has a bright glint strip across the northern atolls.
+const SAT_URL = 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2024_3857/default/g';
+// Most of the frame is open ocean: the cap keeps a retina screen from pulling a hundred tiles of it.
+const SAT_MAX_TILES = 48;
+
+/** Satellite tiles under the vector layers, each placed by its own lat/lon bounds: the map is plain lat/lon and the
+ * tiles are Mercator, which near the equator differ by under 1%. */
+function drawSatellite(g: SVGGElement, f: Frame) {
+  const tx = (lon: number, n: number) => Math.floor(((lon + 180) / 360) * n);
+  const ty = (lat: number, n: number) => Math.floor(((1 - Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) / Math.PI) / 2) * n);
+  const lonOf = (x: number, n: number) => (x / n) * 360 - 180;
+  const latOf = (y: number, n: number) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n))) * 180) / Math.PI;
+  const lat0 = f.latAt(f.H);
+  const lon1 = f.lonAt(f.W);
+  // The zoom whose tiles come closest to one image pixel per screen pixel, lowered until the tile count fits.
+  let z = Math.max(1, Math.min(12, Math.ceil(Math.log2((f.k * devicePixelRatio * 360) / 256))));
+  const count = (n: number) => (tx(lon1, n) - tx(f.lon0, n) + 1) * (ty(lat0, n) - ty(f.lat1, n) + 1);
+  while (z > 1 && count(2 ** z) > SAT_MAX_TILES) z--;
+  const n = 2 ** z;
+  for (let y = ty(f.lat1, n); y <= ty(lat0, n); y++) {
+    for (let x = tx(f.lon0, n); x <= tx(lon1, n); x++) {
+      // Whole-pixel edges, so neighbouring tiles meet without an anti-aliased seam.
+      const [x0, y0] = f.P(latOf(y, n), lonOf(x, n)).map(Math.round) as XY;
+      const [x1, y1] = f.P(latOf(y + 1, n), lonOf(x + 1, n)).map(Math.round) as XY;
+      g.append(s('image', { href: `${SAT_URL}/${z}/${y}/${x}.jpg`, x: x0, y: y0, width: x1 - x0, height: y1 - y0, preserveAspectRatio: 'none' }));
+    }
+  }
+}
+
+/** The maps' data credits, which the licences require wherever the outlines or the photo show. Set under each map
+ * rather than in it: the islands map's callout columns reach the bottom corners on a phone. */
+export function mapCredit(sat: boolean): HTMLElement[] {
+  const link = (href: string, str: string) => el('a', { href, target: '_blank', rel: 'noopener' }, str);
+  const osm = link('https://www.openstreetmap.org/copyright', '© OpenStreetMap contributors');
+  return sat ? [link('https://cloudless.eox.at', 'Imagery: EOxCloudless 2024 by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2024)'), osm] : [osm];
 }
 
 function drawCoast(g: SVGGElement, f: Frame, placer: Placer) {
@@ -380,7 +452,7 @@ function frameSvg(f: Frame, cls: string, label: string): { svg: SVGSVGElement; g
 }
 
 // ------------------------------------------------------------------ storm path map
-export function stormPathMap(storms: MapStorm[], isl: IslandSummary[], width: number): SVGSVGElement {
+export function stormPathMap(storms: MapStorm[], isl: IslandSummary[], width: number, sat: boolean): SVGSVGElement {
   const big = width >= 640;
   const main = mainStorm(storms);
   const path = main ? pathOf(main) : [];
@@ -413,9 +485,13 @@ export function stormPathMap(storms: MapStorm[], isl: IslandSummary[], width: nu
   const name = stormName(main);
   const { svg, g } = frameSvg(f, 'trkmap', `${name}'s path coloured by category: observed since it formed and forecast, with earlier forecasts and where they expected it to be now`);
   const placer = new Placer(f);
+  if (sat) {
+    svg.classList.add('sat');
+    drawSatellite(g, f);
+  }
   drawGrid(g, f, placer);
   drawCoast(g, f, placer);
-  drawAtolls(g, f, isl, 1.5, (r) => r.maxLevel);
+  drawOutlines(g, f, isl, (r) => r.maxLevel);
   // "Maldives" beside the chain's north end, where the path rarely runs.
   const top = isl.reduce<IslandSummary | undefined>((m, r) => (!m || r.lat > m.lat ? r : m), undefined);
   if (top) {
@@ -502,13 +578,43 @@ export function stormPathMap(storms: MapStorm[], isl: IslandSummary[], width: nu
   }
 
   // Now, then labels in order of importance (each one only where it fits).
-  const nowCls = ptClass(pathNow(path, now.t));
+  const nowPt = current(main, pathNow(path, now.t), now.t);
+  const nowCls = ptClass(nowPt);
   g.append(s('circle', { cx: nowXY[0], cy: nowXY[1], r: 8, class: `ln-cat ${nowCls} now-ring` }));
   g.append(s('circle', { cx: nowXY[0], cy: nowXY[1], r: 4.5, class: `f-cat ${nowCls} mstroke`, 'stroke-width': 1.5 }));
   const nowLab = `${name} now`;
   const nc = placer.place([[nowXY[0], nowXY[1] + 22, 'middle'], [nowXY[0], nowXY[1] - 14, 'middle'], [nowXY[0] + 12, nowXY[1] + 4, 'start']], nowLab, 11, 600);
   if (nc) g.append(txt(nc[0], nc[1], nowLab, 11, 't-ink', nc[2], 600));
+  const nowSub = [catName(nowPt), movingText(main)].filter(Boolean).join(' · ');
+  const ns = nc ? placer.place([[nc[0], nc[1] + 12, nc[2]], [nc[0], nc[1] - 13, nc[2]]], nowSub, 9, 400) : null;
+  if (ns) g.append(txt(ns[0], ns[1], nowSub, 9, 't-ink2', ns[2], 400));
   const size = big ? 9 : 8.5;
+  // Speed changes along the forecast: "+3 km/h" on the line, when and how fast on hover. Observed
+  // fixes are left out: a re-analysed fix can move a past position by 100 km and fake a jump.
+  // 0.1° positions make ±2 km/h noise, so only changes of 3 km/h or more are marked.
+  let lastV: number | null = null;
+  for (const p of path) {
+    const v = p.speedKmh;
+    if (v === null || p.observed) continue;
+    const prev = lastV;
+    lastV = v;
+    if (prev === null || Math.abs(v - prev) < 3) continue;
+    const [x, y] = f.P(p.lat, p.lon);
+    if (!f.inside([x, y])) continue;
+    const lab = `${v > prev ? '+' : '−'}${Math.abs(v - prev)} km/h`;
+    const cls = v > prev ? 'exc' : 'fc';
+    labels.push(() => {
+      const c = placer.place([[x, y + 13, 'middle'], [x, y - 7, 'middle'], [x + 7, y + 3, 'start'], [x - 7, y + 3, 'end']], lab, 8.5, 600);
+      if (!c) return;
+      const mark = s('g', { class: 'spd' });
+      mark.append(
+        s('title', {}, `${dayShort(p.t)} ${hhmm(p.t)}: forward speed ${v} km/h, ${v > prev ? 'up' : 'down'} from ${prev} km/h (forecast)`),
+        s('circle', { cx: x, cy: y, r: 2.5, class: `f-${cls} mstroke`, 'stroke-width': 1 }),
+        txt(c[0], c[1], lab, 8.5, `t-${cls}`, c[2], 600),
+      );
+      g.append(mark);
+    });
+  }
   for (const m of marks) {
     const [x, y] = f.P(m.p.lat, m.p.lon);
     const c = placer.place([[x, y - 11, 'middle'], [x, y + 19, 'middle'], [x + 9, y + 3, 'start'], [x - 9, y + 3, 'end'], [x - 4, y - 11, 'start'], [x + 4, y - 11, 'end'], [x - 4, y + 19, 'start'], [x + 4, y + 19, 'end'], [x, y - 22, 'middle']], m.lab, size, 600);
@@ -520,7 +626,41 @@ export function stormPathMap(storms: MapStorm[], isl: IslandSummary[], width: nu
     if (c) g.append(txt(c[0], c[1], lab, 8.5, 't-ink3', 'middle', 500));
   }
   farStorms(g, f, placer, storms, isl, main);
+  atollLabels(g, f, placer, isl, big, [path.map((p) => f.P(p.lat, p.lon)), ...earlier.map((e) => e.points.map((p) => f.P(p.lat, p.lon)))]);
   return svg;
+}
+
+// Display names where the island list's own atoll name needs help: Malé's atoll is better known by the capital.
+const ATOLL_LABEL: Record<string, string> = { Kaafu: 'Kaafu (Malé)' };
+
+/** Quiet reference labels beside each atoll, placed after every storm label and kept off the tracks, so the storm
+ * stays the figure. Most affected atolls first; a phone keeps only the first few. */
+function atollLabels(g: SVGGElement, f: Frame, placer: Placer, isl: IslandSummary[], big: boolean, tracks: XY[][]) {
+  for (const pts of tracks)
+    for (let i = 1; i < pts.length; i++) {
+      const [a, b] = [at(pts, i - 1), at(pts, i)];
+      const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 4));
+      for (let j = 0; j <= n; j++) {
+        const x = a[0] + ((b[0] - a[0]) * j) / n;
+        const y = a[1] + ((b[1] - a[1]) * j) / n;
+        placer.block([x - 2.5, y - 2.5, x + 2.5, y + 2.5]);
+      }
+    }
+  // Malé City is its own unit in the island list but sits inside Kaafu's reef.
+  const list = atolls(isl.map((r) => (r.atoll === 'Malé City' ? { ...r, atoll: 'Kaafu' } : r)), (r) => r.maxLevel)
+    .sort((a, b) => b.level - a.level || Number(b.name === 'Kaafu') - Number(a.name === 'Kaafu') || b.lat - a.lat)
+    .slice(0, big ? undefined : 6);
+  const size = big ? 8.5 : 8;
+  for (const a of list) {
+    const lab = ATOLL_LABEL[a.name] ?? a.name;
+    const [x0, y0] = f.P(a.lat + a.ry, a.lon - a.rx);
+    const [x1, y1] = f.P(a.lat - a.ry, a.lon + a.rx);
+    const cy = (y0 + y1) / 2 + size * 0.35;
+    const west: [number, number, Anchor][] = [[x0 - 4, cy, 'end'], [x0 - 4, cy - 9, 'end'], [x0 - 4, cy + 9, 'end']];
+    const east: [number, number, Anchor][] = [[x1 + 4, cy, 'start'], [x1 + 4, cy - 9, 'start'], [x1 + 4, cy + 9, 'start']];
+    const c = placer.place(a.lon < SPLIT_LON ? [...west, ...east] : [...east, ...west], lab, size, 400);
+    if (c) g.append(txt(c[0], c[1], lab, size, 't-ink3 atoll-lab', c[2], 400));
+  }
 }
 
 /** Category drawn at time t: the point ending that segment. */
@@ -609,8 +749,8 @@ export function stormPathLegend(storms: MapStorm[]): HTMLElement {
 }
 
 // ------------------------------------------------------------------ islands map
-export function islandsMap(o: { isl: IslandSummary[]; storms: MapStorm[]; times: number[]; hour: number; width: number; phone: boolean; mine: Map<string, string | null> }): SVGSVGElement {
-  const { isl, storms, times, width, phone, mine } = o;
+export function islandsMap(o: { isl: IslandSummary[]; storms: MapStorm[]; times: number[]; hour: number; width: number; phone: boolean; mine: Map<string, string | null>; sat: boolean }): SVGSVGElement {
+  const { isl, storms, times, width, phone, mine, sat } = o;
   const big = !phone;
   const t = times[Math.max(0, Math.min(times.length - 1, o.hour))] ?? Date.now() / 1000;
   const lats = isl.map((r) => r.lat);
@@ -624,9 +764,13 @@ export function islandsMap(o: { isl: IslandSummary[]; storms: MapStorm[]; times:
   // Callouts first: every other label, the graticule's included, has to keep clear of them.
   const callouts = layoutCallouts(f, isl, mine, phone, t, speedChange(mainStorm(storms)));
   for (const c of callouts) placer.block([c.x, c.y, c.x + c.w, c.y + c.h]);
+  if (sat) {
+    svg.classList.add('sat');
+    drawSatellite(g, f);
+  }
   drawGrid(g, f, placer);
   drawCoast(g, f, placer);
-  drawAtolls(g, f, isl, 3, (r) => r.levels[o.hour] ?? 0);
+  drawOutlines(g, f, isl, (r) => r.levels[o.hour] ?? 0);
 
   const y0 = f.P(0, 0)[1];
   const eq = placer.place([[f.W - 6, y0 - 3, 'end'], [6, y0 + 11, 'start']], 'Equator', 8.5, 400);
@@ -670,7 +814,7 @@ export function islandsMap(o: { isl: IslandSummary[]; storms: MapStorm[]; times:
       if (ca.galeKm) {
         const gr = f.px(ca.galeKm);
         g.append(s('circle', { cx: gx, cy: gy, r: gr, class: 'gale' }));
-        const lab = `gale radius, ${when(ca.t)}`;
+        const lab = `gale radius${main.galeSource && main.galeSource !== main.agency ? ` (${main.galeSource})` : ''}, ${when(ca.t)}`;
         const c = placer.place([[gx + gr * 0.72, gy + gr * 0.74 + 10, 'start'], [gx - gr * 0.72, gy + gr * 0.74 + 10, 'end'], [gx, gy + gr + 12, 'middle']], lab, 8.5, 400);
         if (c) g.append(txt(c[0], c[1], lab, 8.5, 't-ink2', c[2], 400));
       }
@@ -717,7 +861,7 @@ export function islandsMap(o: { isl: IslandSummary[]; storms: MapStorm[]; times:
   // The storm at the slider's hour.
   if (main) {
     const p = here;
-    const q = hereCat;
+    const q = hereCat ? current(main, hereCat, t) : undefined;
     if (p && q) {
       const xy = f.P(p.lat, p.lon);
       // Gale-force winds around the centre at the slider's hour, so scrubbing shows the storm grow and shrink.
@@ -725,7 +869,7 @@ export function islandsMap(o: { isl: IslandSummary[]; storms: MapStorm[]; times:
       if (gk) {
         const gr = f.px(gk);
         g.append(s('circle', { cx: xy[0], cy: xy[1], r: gr, class: 'gale now' }));
-        const lab = `gale-force winds out to ${Math.round(gk)} km`;
+        const lab = `gale-force winds out to ${Math.round(gk)} km${main.galeSource && main.galeSource !== main.agency ? ` (${main.galeSource})` : ''}`;
         const c = placer.place([[xy[0], xy[1] - gr - 5, 'middle'], [xy[0], xy[1] + gr + 12, 'middle']], lab, 8.5, 400);
         if (c) g.append(txt(c[0], c[1], lab, 8.5, 't-ink2', c[2], 400));
       }

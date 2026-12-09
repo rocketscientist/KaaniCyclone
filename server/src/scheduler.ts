@@ -10,7 +10,9 @@ import { syncAll, backfill, backfillMarine } from './sources/openmeteo.ts';
 import { syncMetar } from './sources/metar.ts';
 import { syncTideGauges } from './sources/ioc.ts';
 import { syncJtwc } from './sources/jtwc.ts';
-import { syncMms } from './sources/mms.ts';
+import { syncImd } from './sources/imd.ts';
+import { syncAdt } from './sources/cimss.ts';
+import { syncMms, syncMmsRain, syncMmsForecasts } from './sources/mms.ts';
 import { syncDecks } from './sources/atcf.ts';
 import { syncStationLocations } from './islands.ts';
 import { computeScores } from './calc/scores.ts';
@@ -123,7 +125,14 @@ export async function runBackfill(db: DB, paceMs = BACKFILL_PACE_MS): Promise<nu
 
 export const JOBS: Job[] = [
   { name: 'mms', everyMin: 10, stormEveryMin: 5, run: (db) => syncMms(db) },
+  { name: 'mms-rain', everyMin: 30, run: (db) => syncMmsRain(db) },
+  // Regional text each pass; island forecasts only when the 'mms' job has seen a run not yet held.
+  { name: 'mms-forecast', everyMin: 30, run: (db) => syncMmsForecasts(db) },
   { name: 'jtwc', everyMin: 10, stormEveryMin: 5, run: async (db) => (await syncJtwc(db)).newAdvisories },
+  // IMD updates its track page every 3–6 hours.
+  { name: 'imd', everyMin: 30, run: (db) => syncImd(db) },
+  // Satellite estimates every 30 minutes, between the agencies' 3–6 hourly updates.
+  { name: 'cimss-adt', everyMin: 30, run: (db) => syncAdt(db) },
   { name: 'metar', everyMin: 10, stormEveryMin: 5, run: withStations((db) => syncMetar(db)) },
   { name: 'tide-gauges', everyMin: 10, stormEveryMin: 5, run: withStations((db) => syncTideGauges(db)) },
   { name: 'models', everyMin: 30, run: async (db) => (await syncAll(db, 'atmos')).filter((r) => r.newRun).length },
