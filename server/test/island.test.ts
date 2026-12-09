@@ -1,3 +1,5 @@
+import { stormsForMap } from '../src/api.ts';
+import { nowS } from '../src/time.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openMemoryDb } from '../src/db.ts';
@@ -74,5 +76,56 @@ test('an IMD bulletin and the IMD track page for the same time: the bulletin is 
     v?.earlier.map((e) => e.baseTime),
     [t0 - 6 * 3600],
     'the track page’s copy of the bulletin time is not an “earlier forecast”',
+  );
+});
+
+test('storm map: earlier forecasts are spread by age (6, 12, 24, 48 h before the latest) so a turn over days shows', () => {
+  const db = openMemoryDb();
+  const t0 = nowS() - 3600;
+  db.prepare(`INSERT INTO storms (id, name, basin, first_seen, last_seen) VALUES ('IO062026', 'KAANI', 'NIO', ?, ?)`).run(t0 - 3 * 86400, t0);
+  const ins = db.prepare('INSERT INTO advisory_points (advisory_id, tau, valid_time, lat, lon, vmax_kt, radii) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  // A JTWC warning every 3 h for 60 h.
+  for (let h = 60; h >= 0; h -= 3) {
+    const base = t0 - h * 3600;
+    const id = Number(
+      db.prepare(`INSERT INTO advisories (agency, storm_id, number, base_time, fetched_at, wind_avg_min, raw) VALUES ('JTWC', 'IO062026', ?, ?, ?, 1, '')`).run(String(100 - h), base, base).lastInsertRowid,
+    );
+    ins.run(id, 0, base, 2, 78, 50, '{}');
+    ins.run(id, 24, base + 86400, 2, 75, 55, '{}');
+  }
+  const [s] = stormsForMap(db, t0);
+  assert.deepEqual(
+    s?.earlier.map((e) => (t0 - e.baseTime) / 3600),
+    [6, 12, 24, 48],
+  );
+});
+
+test('storm map: an age the leading agency has no forecast for is filled from the other agency, labelled', () => {
+  const db = openMemoryDb();
+  const t0 = nowS() - 3600;
+  db.prepare(`INSERT INTO storms (id, name, basin, first_seen, last_seen) VALUES ('IO062026', 'KAANI', 'NIO', ?, ?)`).run(t0 - 3 * 86400, t0);
+  const ins = db.prepare('INSERT INTO advisory_points (advisory_id, tau, valid_time, lat, lon, vmax_kt, radii) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  const adv = (agency: string, hAgo: number, avg: number) => {
+    const base = t0 - hAgo * 3600;
+    const id = Number(
+      db.prepare(`INSERT INTO advisories (agency, storm_id, number, base_time, fetched_at, wind_avg_min, raw) VALUES (?, 'IO062026', ?, ?, ?, ?, '')`).run(agency, `${agency}${hAgo}`, base, base, avg).lastInsertRowid,
+    );
+    ins.run(id, 0, base, 2, 78, 50, '{}');
+    ins.run(id, 24, base + 86400, 2, 75, 55, '{}');
+  };
+  // IMD (leading, newest) has its latest and one 12 h old; JTWC has warnings every 6 h.
+  adv('IMD', 0, 3);
+  adv('IMD', 12, 3);
+  for (const h of [3, 9, 15, 21, 27, 33, 39, 45, 51]) adv('JTWC', h, 1);
+  const [s] = stormsForMap(db, t0);
+  assert.equal(s?.agency, 'IMD');
+  assert.deepEqual(
+    s?.earlier.map((e) => [e.agency, (t0 - e.baseTime) / 3600]),
+    [
+      ['JTWC', 9],
+      ['IMD', 12],
+      ['JTWC', 27],
+      ['JTWC', 51],
+    ],
   );
 });

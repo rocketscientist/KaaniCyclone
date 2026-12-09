@@ -1,11 +1,13 @@
 // Islands and forecast locations. Island coordinates come from OpenStreetMap (matched via the
 // Wikipedia list of inhabited islands and Wikidata); see server/seed/islands.json.
 // Islands within one grid cell share a forecast location, except pinned places, which get
-// their own exact point.
+// their own exact point. Resorts and airports (server/seed/resorts.ts) read the nearest of those.
 import { readFileSync } from 'node:fs';
 import type { DB } from './db.ts';
 import { tx } from './db.ts';
 import { config } from './config.ts';
+import { distanceKm } from './geo.ts';
+import { RESORTS, type SeedPlace } from '../seed/resorts.ts';
 
 interface SeedIsland {
   name: string;
@@ -100,4 +102,62 @@ export function loadIslands(db: DB, seedPath = new URL('../seed/islands.json', i
     }
   });
   return rows.length;
+}
+
+// A resort or airport reads the forecast of the nearest island location (shared cell or pinned point)
+// within this distance. The models' grids are 9 to 28 km, so 15 km is within about half a grid box of the
+// coarser ones, and no further than islands sharing a 0.25° cell already are from its centre.
+export const REUSE_KM = 15;
+
+export interface Place extends SeedPlace {
+  location_id: string;
+  /** From the place to the point its forecast is read at. */
+  forecastKm: number;
+}
+type Loc = { id: string; lat: number; lon: number };
+
+/**
+ * Each place's forecast location: the nearest of `locs` within REUSE_KM; places further from all of
+ * them share a new location per 0.25° cell, at the centre of those places. Pure, so every instance and
+ * every request maps the same way from the same island locations.
+ */
+export function assignLocations(places: SeedPlace[], locs: Loc[]): { places: Place[]; added: Loc[] } {
+  const nearest = (p: SeedPlace) => locs.reduce<{ l: Loc; km: number } | null>((m, l) => {
+    const km = distanceKm(p, l);
+    return !m || km < m.km ? { l, km } : m;
+  }, null);
+  const own = (p: SeedPlace) => `resort:${cellKey(p.lat, p.lon)}`;
+  const near = places.map((p) => ({ p, n: nearest(p) }));
+  const groups = new Map<string, SeedPlace[]>();
+  for (const { p, n } of near) if (!n || n.km > REUSE_KM) groups.set(own(p), [...(groups.get(own(p)) ?? []), p]);
+  const mean = (g: SeedPlace[], k: 'lat' | 'lon') => +(g.reduce((s, p) => s + p[k], 0) / g.length).toFixed(4);
+  const added = [...groups].map(([id, g]) => ({ id, lat: mean(g, 'lat'), lon: mean(g, 'lon') }));
+  const byId = new Map(added.map((l) => [l.id, l]));
+  return {
+    places: near.map(({ p, n }) => {
+      const l = n && n.km <= REUSE_KM ? n.l : byId.get(own(p))!;
+      return { ...p, location_id: l.id, forecastKm: Math.round(distanceKm(p, l) * 10) / 10 };
+    }),
+    added,
+  };
+}
+
+/** Island locations a resort may share. Stations are left out: they appear only once a feed has reported. */
+function islandLocations(db: DB): Loc[] {
+  return db.prepare(`SELECT id, lat, lon FROM locations WHERE kind IN ('cell', 'point') AND id NOT LIKE 'resort:%'`).all() as Loc[];
+}
+
+export function resortPlaces(db: DB): Place[] {
+  return assignLocations(RESORTS, islandLocations(db)).places;
+}
+
+/** Add the forecast locations of resorts far from every island. Kind 'point', so a run already held
+ *  is fetched again for them rather than waiting for the next one. Run after loadIslands. */
+export function loadResorts(db: DB): number {
+  const { added } = assignLocations(RESORTS, islandLocations(db));
+  const up = db.prepare(`INSERT INTO locations (id, lat, lon, kind) VALUES (?, ?, ?, 'point') ON CONFLICT(id) DO UPDATE SET lat = excluded.lat, lon = excluded.lon`);
+  tx(db, () => {
+    for (const l of added) up.run(l.id, l.lat, l.lon);
+  });
+  return added.length;
 }

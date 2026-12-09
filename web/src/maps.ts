@@ -55,6 +55,22 @@ function compass(a: LL, b: LL): string {
   const deg = ((Math.atan2(y, x) / r) % 360 + 360) % 360;
   return COMPASS[Math.round(deg / 22.5) % 16] ?? 'N';
 }
+/** The way a forecast track heads, 24 h leg by leg, repeats merged: "WSW then W". */
+function headings(pts: { t: number; lat: number; lon: number }[]): string {
+  const first = pts[0];
+  const last = pts[pts.length - 1];
+  if (!first || !last) return '';
+  const out: string[] = [];
+  for (let t = first.t; t < last.t; t += 24 * H) {
+    const a = posAt(pts, t);
+    const b = posAt(pts, Math.min(t + 24 * H, last.t));
+    // A short leg (a slow or stalling storm) gives a meaningless direction.
+    if (!a || !b || km(a, b) < 30) continue;
+    const c = compass(a, b);
+    if (out[out.length - 1] !== c) out.push(c);
+  }
+  return out.join(' then ');
+}
 function at<T>(a: readonly T[], i: number): T {
   const v = a[Math.max(0, Math.min(a.length - 1, i))];
   if (v === undefined) throw new Error('empty list');
@@ -526,7 +542,18 @@ export function stormPathMap(storms: MapStorm[], isl: IslandSummary[], width: nu
     const exp = posAt(e.points, now.t);
     if (!exp) return;
     const [ex, ey] = f.P(exp.lat, exp.lon);
-    if (k2 === 0) {
+    // Where each line ends: when it was issued and which way it went, so a change of direction reads at a glance.
+    const end = e.points[e.points.length - 1];
+    const dir = headings(e.points);
+    if (big && end && dir) {
+      const [lx, ly] = f.P(end.lat, end.lon);
+      const lab = `${e.agency && e.agency !== main.agency ? `${e.agency} ` : ''}${when(e.baseTime)} · ${dir}`;
+      labels.push(() => {
+        const c = placer.place([[lx, ly - 7, 'middle'], [lx, ly + 13, 'middle'], [lx - 6, ly + 3, 'end'], [lx + 6, ly + 3, 'start']], lab, 8.5, 500);
+        if (c) g.append(txt(c[0], c[1], lab, 8.5, 't-fc', c[2], 500));
+      });
+    }
+    if (k2 === earlier.length - 1) {
       g.append(s('line', { x1: nowXY[0], y1: nowXY[1], x2: ex, y2: ey, class: 'ln ink', 'stroke-width': 1, 'stroke-dasharray': '1.5 2' }));
       const lab = big ? `${when(e.baseTime)} forecast: here by now` : `${when(e.baseTime)}: here by now`;
       labels.push(() => {
@@ -678,8 +705,10 @@ export function stormPathSummary(storms: MapStorm[]): string {
   const formed = at(path, 0).t;
   const out: string[] = [`${name} formed on ${dayLong(formed)} ${dayDate(formed).split(' ').slice(1).join(' ')}.`];
   // Motion over the last 6 hours of observed track.
+  // The agency's stated motion first; a re-analysed fix makes one worked out from positions jump.
   const before = posAt(path, now.t - 6 * H);
-  if (before) {
+  if (st.motionNow) out.push(`It is ${movingText(st)}.`);
+  else if (before) {
     const d = km(before, now);
     if (d >= 5) out.push(`It is moving ${compass(before, now)} at ${Math.round(d / 6)} km/h.`);
   }
@@ -696,6 +725,13 @@ export function stormPathSummary(storms: MapStorm[]): string {
     })
     .filter((x): x is string => !!x);
   if (parts.length) out.push(`It is ${parts.join(', and ')} now.`);
+  // How the forecast direction changed from one forecast to the next.
+  const dirs = [...st.earlier]
+    .sort((a, b) => a.baseTime - b.baseTime)
+    .map((e) => [`${e.agency && e.agency !== st.agency ? `${e.agency} ` : ''}${when(e.baseTime)}`, headings(e.points)])
+    .concat([['latest', headings(st.track)]])
+    .filter(([, d]) => d);
+  if (dirs.length > 1) out.push(`Forecast direction: ${dirs.map(([w, d]) => `${w} ${d}`).join(' → ')}.`);
   return out.join(' ');
 }
 
@@ -732,7 +768,10 @@ export function stormPathLegend(storms: MapStorm[]): HTMLElement {
     ),
   );
   const cls = ptClass(pathNow(path, at(st.track, 0).t));
-  const times = st.earlier.map((e) => when(e.baseTime)).join(', ');
+  const times = [...st.earlier]
+    .sort((a, b) => a.baseTime - b.baseTime)
+    .map((e) => `${e.agency && e.agency !== st.agency ? `${e.agency} ` : ''}${when(e.baseTime)}`)
+    .join(', ');
   box.append(
     el(
       'div',
@@ -963,16 +1002,19 @@ function speedChange(st: MapStorm | undefined): string {
     return a && b && b.t > a.t ? Math.round(km(a, b) / ((b.t - a.t) / H)) : null;
   };
   const now = st ? v(st.track) : null;
-  const then = st?.earlier[0] ? v(st.earlier[0].points) : null;
+  // The newest earlier forecast from the same agency: another agency's speeds aren't comparable.
+  const prev = st?.earlier.find((e) => (e.agency ?? st.agency) === st.agency);
+  const then = prev ? v(prev.points) : null;
   return st && now !== null && then !== null && now !== then ? `${stormName(st)} ${then} → ${now} km/h` : '';
 }
 
-/** Hours from the slider's time to the start of the worst window: "in 31 h", "now", or nothing once it has passed. */
+/** Where the slider's time sits against the worst window: "in 31 h", "now", or "ended 5 h ago" (words, not a
+ *  bare "−5 h", which reads like the forecast-shift label beside it). */
 function untilWorst(r: IslandSummary, t: number): string {
   if (!r.worst) return '';
   if (t >= r.worst.start && t <= r.worst.end + H) return 'now';
-  const h = Math.round((r.worst.start - t) / H);
-  return h > 0 ? `in ${h} h` : '';
+  if (t < r.worst.start) return `in ${Math.round((r.worst.start - t) / H)} h`;
+  return `ended ${Math.round((t - r.worst.end) / H)} h ago`;
 }
 
 /** Callouts in a column either side of the atoll chain, each joined to its island by a hairline leader.

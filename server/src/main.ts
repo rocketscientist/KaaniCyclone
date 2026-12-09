@@ -2,7 +2,7 @@
 // `once <job>` runs one ingestion job and exits; `friend add|list|revoke` manages friend links.
 import { config } from './config.ts';
 import { openDb, closeDb } from './db.ts';
-import { loadIslands } from './islands.ts';
+import { loadIslands, loadResorts } from './islands.ts';
 import { JOBS, startScheduler } from './scheduler.ts';
 import { addFriendLink, listFriendLinks, revokeFriendLink } from './auth.ts';
 import { startServer } from './api.ts';
@@ -18,6 +18,7 @@ process.on('uncaughtException', (e) => {
 
 const db = openDb();
 loadIslands(db);
+loadResorts(db);
 
 const [cmd, a1, a2] = process.argv.slice(2);
 

@@ -7,13 +7,13 @@ import { stormPathMap, stormPathSummary, stormPathLegend, islandsMap, mapCredit 
 import {
   el, s, api, ApiError, H, when, hhmm, dayPart, dayShort, dayLong, dayDate, num, max, ago, cap, catClass, catName, alertBadge, impactChip, staleSources,
   LEVEL_NAMES, LEVEL_MEANING, LEVEL_MMS, MMS_RANK,
-  type IslandData, type Level, type OverviewData, type MapStorm, type Score, type Ages, type IslandSummary, type StormView, type LevelReason, type Hazard,
+  type IslandData, type Level, type OverviewData, type MapStorm, type Score, type Ages, type IslandSummary, type ResortSummary, type StormView, type LevelReason, type Hazard,
 } from './lib.ts';
 
 const root = document.getElementById('app')!;
 let version = 0;
 let render: () => Promise<void> = async () => {};
-const prefs = { allSources: false, rows: 'severe' as 'severe' | 'changed' | 'all', showAll: false, mapHour: -1, satellite: false };
+const prefs = { allSources: false, rows: 'severe' as 'severe' | 'changed' | 'all', kind: 'all' as 'all' | 'resort' | 'airport', showAll: false, mapHour: -1, satellite: false };
 // Size observers of the screen on show; disconnected before the next screen is drawn.
 let observers: ResizeObserver[] = [];
 function onResize(target: Element, fn: () => void) {
@@ -44,7 +44,8 @@ function pick() {
   if (m) {
     const id = m[2]!;
     render = wide.matches ? () => deskIsland(id) : m[1] === 'island' ? () => islandScreen(id) : () => analysisScreen(id);
-  } else render = wide.matches ? deskAll : location.pathname === '/all' ? allScreen : placesScreen;
+  } else if (location.pathname === '/resorts') render = wide.matches ? deskResorts : resortsScreen;
+  else render = wide.matches ? deskAll : location.pathname === '/all' ? allScreen : placesScreen;
   return m;
 }
 
@@ -80,6 +81,7 @@ async function loadHome() {
   return { o, storms: st.storms, isl, mine };
 }
 type Home = Awaited<ReturnType<typeof loadHome>>;
+const loadResorts = () => api<OverviewData<ResortSummary>>('/api/resorts');
 
 // The island graph runs from midnight today; the analysis from when the storm formed.
 const islandData = (id: string, span: 'today' | 'storm') => api<IslandData>(`/api/island/${id}?span=${span}`);
@@ -88,8 +90,9 @@ const stormName = (st: { name: string | null; id: string }) => (st.name ? cap(st
 /** The storm whose centre is nearest the Maldives now: the one the pages are about. */
 const mainStorm = (storms: MapStorm[]) =>
   storms.filter((x) => x.track[0]).sort((a, b) => kmBetween(MALDIVES, a.track[0]!) - kmBetween(MALDIVES, b.track[0]!))[0] ?? null;
+const isResort = (d: IslandData) => !!d.island.kind && d.island.kind !== 'island';
 const nearestStorm = (d: IslandData): StormView | undefined => [...d.storms].sort((a, b) => (a.closest?.km ?? 1e9) - (b.closest?.km ?? 1e9))[0];
-const worstFirst = (isl: IslandSummary[]) => [...isl].sort((a, b) => b.maxLevel - a.maxLevel || (a.worst?.start ?? Infinity) - (b.worst?.start ?? Infinity));
+const worstFirst = <T extends IslandSummary>(isl: T[]) => [...isl].sort((a, b) => b.maxLevel - a.maxLevel || (a.worst?.start ?? Infinity) - (b.worst?.start ?? Infinity));
 const shiftH = (r: IslandSummary) => (r.worst && r.prevWorstStart ? Math.round((r.worst.start - r.prevWorstStart) / H) : 0);
 const window_ = (w: { start: number; end: number }) => `${dayShort(w.start)} ${hhmm(w.start)}–${hhmm(w.end + H)}`;
 
@@ -251,7 +254,7 @@ function headline(d: IslandData): string {
 
 function heading(d: IslandData, size: 'big' | ''): HTMLElement {
   const sw = el('button', { class: 'switch', 'aria-label': 'Change island' }, `${d.island.name} · ${d.island.atoll}`, s('svg', { width: 12, height: 8, viewBox: '0 0 12 8', 'aria-hidden': 'true' }, s('path', { d: 'M1.5 1.5 L6 6 L10.5 1.5', class: 'chev' })));
-  sw.addEventListener('click', () => go(wide.matches ? '/' : '/all'));
+  sw.addEventListener('click', () => go(isResort(d) ? '/resorts' : wide.matches ? '/' : '/all'));
   return el('div', { class: `heading ${size}` }, sw, el('h1', {}, headline(d)));
 }
 
@@ -771,8 +774,14 @@ function cycloneSection(h: Home): HTMLElement | null {
   const end = st.track[st.track.length - 1];
   if (end && end !== now && !steps.some((x) => x.t === end.t)) steps.push({ t: end.t, agency: st.agency, code: end.category, text: `End of the forecast: ${cat(end.category)}${kmh(end.windKmh)}`, kind: 'forecast' });
   steps.sort((a, b) => a.t - b.t);
-  // Short by design: keep formation, now and what comes; drop the oldest middle changes.
-  while (steps.length > 8) steps.splice(1, 1);
+  // Short by design, but past stages are facts and stay: the far end of the forecast goes first,
+  // keeping the closest approach.
+  while (steps.length > 10) {
+    let k = steps.length - 1;
+    while (k >= 0 && !(steps[k]!.kind === 'forecast' && !steps[k]!.text.startsWith('Closest'))) k--;
+    if (k < 0) break;
+    steps.splice(k, 1);
+  }
   const others = h.storms.filter((x) => x !== st && x.track[0]).map((x) => `${stormName(x)}, ${catName(x.agency, x.track[0]!.category)}, ${Math.round(kmBetween(MALDIVES, x.track[0]!)).toLocaleString('en')} km ${towards(MALDIVES, x.track[0]!)} of the Maldives`);
   const more = el('button', { class: 'link' }, 'All category scales');
   more.addEventListener('click', categorySheet);
@@ -928,7 +937,15 @@ const DANGER: Record<string, string> = {
   'cat-sucs': 'Catastrophic: most buildings badly damaged.',
 };
 
-function matrixSection(h: Home, phone: boolean): HTMLElement {
+const ISLAND_WORDS = {
+  title: 'When each island gets its worst',
+  sub: 'Islands in the order they are hit. Read across a row for one island; read down a column to see who is affected at that hour. Each row shows its worst window and the MMS alert for its atoll. Select an island to open it.',
+  noun: 'island',
+  empty: 'No island to show.',
+};
+
+/** The islands × time chart with its row filter; `extra` sits beside the filter. */
+function matrixSection(h: Pick<Home, 'o' | 'isl' | 'mine'>, phone: boolean, words = ISLAND_WORDS, extra: HTMLElement | null = null): HTMLElement {
   const holder = el('div', { class: 'matrix-holder' });
   // Opens on the islands that matter most, so the chart stays a glance rather than 190 rows.
   const sets = {
@@ -951,15 +968,15 @@ function matrixSection(h: Home, phone: boolean): HTMLElement {
     const w = Math.round(holder.clientWidth);
     if (w < 240 || w === lastW) return;
     lastW = w;
-    holder.replaceChildren(matrix(h.o, rows, w, h.mine));
+    holder.replaceChildren(matrix(h.o, rows, w, h.mine, words.empty));
   });
-  const since = sinceSummary(h.isl);
+  const since = sinceSummary(h.isl, words.noun);
   return el(
     'section',
-    { class: 'all-sec', 'aria-label': 'When each island gets its worst' },
-    el('div', { class: 'sec-head' }, el('h2', {}, 'When each island gets its worst'), phone ? null : impactLegend()),
-    el('p', { class: 'sub' }, 'Islands in the order they are hit. Read across a row for one island; read down a column to see who is affected at that hour. Each row shows its worst window and the MMS alert for its atoll. Select an island to open it.'),
-    el('div', { class: 'since-row' }, since ? el('p', { class: 'since' }, since) : null, seg),
+    { class: 'all-sec', 'aria-label': words.title },
+    el('div', { class: 'sec-head' }, el('h2', {}, words.title), phone ? null : impactLegend()),
+    el('p', { class: 'sub' }, words.sub),
+    el('div', { class: 'since-row' }, since ? el('p', { class: 'since' }, since) : null, seg, extra),
     holder,
     matrixLegend(),
   );
@@ -1037,6 +1054,91 @@ function whereSection(h: Home, phone: boolean): HTMLElement {
   );
 }
 
+// ------------------------------------------------------------------ resorts and airports
+/** All islands | Resorts & airports. */
+function tabs(current: 'islands' | 'resorts'): HTMLElement {
+  const tab = (key: 'islands' | 'resorts', href: string, label: string) => el('a', { href, 'data-nav': true, 'aria-current': key === current && 'page' }, label);
+  return el('nav', { class: 'segmented tabs', 'aria-label': 'Islands or resorts' }, tab('islands', wide.matches ? '/' : '/all', 'All islands'), tab('resorts', '/resorts', 'Resorts & airports'));
+}
+
+const kindLabel = (r: ResortSummary) => (r.kind === 'airport' ? `Airport${r.iata ? ` ${r.iata}` : ''}` : 'Resort');
+
+const RESORT_WORDS = {
+  title: 'When each resort and airport gets its worst',
+  sub: 'Resorts and airports in the order they are hit, read like the islands chart: across a row for one place, down a column for everyone affected at that hour. Select one to open it.',
+  noun: 'place',
+  empty: 'None to show with these filters.',
+};
+
+/** The chart with a resorts/airports filter, then every one listed by atoll. */
+function resortSections(r: OverviewData<ResortSummary>, phone: boolean): HTMLElement[] {
+  const all = r.overview.islands;
+  const rows = prefs.kind === 'all' ? all : all.filter((x) => x.kind === prefs.kind);
+  const seg = el('div', { class: 'segmented', role: 'group', 'aria-label': 'Resorts or airports' });
+  for (const [key, lab] of [['all', 'Both'], ['resort', 'Resorts'], ['airport', 'Airports']] as const) {
+    const n = key === 'all' ? all.length : all.filter((x) => x.kind === key).length;
+    const b = el('button', { 'aria-pressed': prefs.kind === key ? 'true' : 'false' }, `${lab} (${n})`);
+    b.addEventListener('click', () => {
+      prefs.kind = key;
+      void show();
+    });
+    seg.append(b);
+  }
+  // Atolls north to south, as the chain runs; worst first within each.
+  const atolls = new Map<string, ResortSummary[]>();
+  for (const x of rows) atolls.set(x.atoll, [...(atolls.get(x.atoll) ?? []), x]);
+  const north = (g: ResortSummary[]) => Math.max(...g.map((x) => x.lat));
+  const groups = [...atolls].sort((a, b) => north(b[1]) - north(a[1]));
+  return [
+    matrixSection({ o: r, isl: rows, mine: new Map() }, phone, RESORT_WORDS, seg),
+    el(
+      'section',
+      { class: 'all-sec', 'aria-label': 'By atoll' },
+      el('h2', {}, 'By atoll'),
+      ...groups.map(([atoll, g]) => el('section', { class: 'side-sec' }, el('h3', {}, atoll), el('div', { class: 'list' }, ...worstFirst(g).map((x) => islandRow(x, kindLabel(x)))))),
+    ),
+    el(
+      'p',
+      { class: 'sub foot' },
+      'Each resort and airport takes the forecast of the nearest island forecast point (its page gives the distance); storm distances and gale windows are worked out at its own position. Resorts come from OpenStreetMap: named hotels on islands no one else lives on. Guesthouses on inhabited islands come under their island.',
+    ),
+  ];
+}
+
+/** Resorts and airports: what the place is and where its forecast is read. */
+function placeNote(d: IslandData): HTMLElement | null {
+  const i = d.island;
+  if (!i.kind || i.kind === 'island') return null;
+  const codes = [i.iata, i.icao].filter(Boolean).join(' / ');
+  const what = i.kind === 'airport' ? `Airport${codes ? ` ${codes}` : ''}` : 'Resort';
+  const km = i.forecastKm ?? 0;
+  return el('p', { class: 'sub' }, `${what} · forecast from the nearest island forecast point, ${km < 1 ? 'under 1 km' : `${num(km)} km`} away; storm distance and gale times at the ${i.kind} itself.`);
+}
+
+/** An airport's own latest report: its METAR, and rain at the MMS station on the airfield. */
+function airportNow(d: IslandData): HTMLElement | null {
+  const h = d.here;
+  if (!h) return null;
+  const m = h.metar;
+  const g = h.mmsRain;
+  const parts: (HTMLElement | null)[] = [];
+  if (m) {
+    const wind = m.wind === null ? 'Wind not reported' : m.wind === 0 ? 'Calm' : `Wind ${num(m.wind)} km/h${m.wdir !== null ? ` from the ${compass(m.wdir)}` : ''}${m.gust !== null ? `, gusts ${num(m.gust)} km/h` : ''}`;
+    parts.push(
+      el('p', { class: 'val' }, [wind, m.mslp !== null ? `${num(m.mslp)} hPa` : '', m.temp !== null ? `${num(m.temp)} °C` : ''].filter(Boolean).join(' · ')),
+      el('p', { class: 'sub' }, `METAR ${m.station}, ${when(m.t)} (${ago(m.t)})`),
+      m.raw ? el('p', { class: 'metar-raw' }, m.raw) : null,
+    );
+  }
+  if (g) parts.push(el('p', { class: 'val' }, `Rain ${num(g.mm, 1)} mm in the hour to ${hhmm(g.t)}`), el('p', { class: 'sub' }, `MMS station ${g.name ?? g.station} (${ago(g.t)})`));
+  return el(
+    'section',
+    { class: 'here', 'aria-label': 'Measured at the airport' },
+    el('h3', {}, 'Measured at the airport'),
+    ...(parts.length ? parts : [el('p', { class: 'sub' }, 'No report from this airport in our feeds: it has no METAR or MMS weather station that we receive.')]),
+  );
+}
+
 // ------------------------------------------------------------------ phone screens
 async function placesScreen() {
   const h = await loadHome();
@@ -1051,6 +1153,7 @@ async function placesScreen() {
       el('h1', {}, 'My places'),
       mine.length ? el('div', { class: 'list' }, ...mine.map((r) => islandRow(r, h.mine.get(r.id) ?? null))) : el('p', { class: 'empty' }, 'No places saved yet.'),
       el('a', { class: 'link-row', href: '/all', 'data-nav': true }, el('span', {}, el('span', { class: 'title' }, 'All islands'), el('span', { class: 'sub' }, 'When each island gets its worst, and where the storm goes')), chevron()),
+      el('a', { class: 'link-row', href: '/resorts', 'data-nav': true }, el('span', {}, el('span', { class: 'title' }, 'Resorts & airports'), el('span', { class: 'sub' }, 'The same for every resort and airport')), chevron()),
     ),
   );
 }
@@ -1065,6 +1168,7 @@ async function allScreen() {
       { class: 'page all' },
       ...topbar({ href: '/', label: 'My places' }, h.o.ages, false),
       alertsRow(h.isl, h.o.mmsIssued),
+      tabs('islands'),
       el('div', { class: 'heading' }, el('p', { class: 'eyebrow' }, `All islands · next ${Math.round((h.o.overview.times[h.o.overview.times.length - 1]! - h.o.overview.generatedAt) / 86400)} days`), el('h1', {}, allIslandsAnswer(h.isl))),
       cycloneSection(h),
       impactLegend(),
@@ -1072,6 +1176,25 @@ async function allScreen() {
       whereSection(h, true),
       ...lists.filter((x) => !x.classList.contains('side-sec') || x.querySelector('h2')?.textContent !== 'My places'),
       el('p', { class: 'sub foot' }, 'Impact level is what each island will get, not the storm category. Islands without a level have no threshold exceeded in the current forecast.'),
+    ),
+  );
+}
+
+async function resortsScreen() {
+  const r = await loadResorts();
+  version = r.version;
+  document.title = 'Resorts & airports · Storm safety';
+  const rows = r.overview.islands;
+  root.replaceChildren(
+    el(
+      'main',
+      { class: 'page all' },
+      ...topbar({ href: '/', label: 'My places' }, r.ages, false),
+      alertsRow(rows, r.mmsIssued),
+      tabs('resorts'),
+      el('div', { class: 'heading' }, el('p', { class: 'eyebrow' }, 'Resorts & airports'), el('h1', {}, allIslandsAnswer(rows, 'resort or airport'))),
+      impactLegend(),
+      ...resortSections(r, true),
     ),
   );
 }
@@ -1084,10 +1207,12 @@ async function islandScreen(id: string) {
     el(
       'main',
       { class: 'page island' },
-      ...topbar({ href: '/', label: 'My places' }, d.ages, true),
+      ...topbar(isResort(d) ? { href: '/resorts', label: 'Resorts & airports' } : { href: '/', label: 'My places' }, d.ages, true),
       mmsLine(d),
       heading(d, ''),
+      placeNote(d),
       impactMeter(d),
+      airportNow(d),
       updateCard(d),
       chartBlock(d, 'decision', undefined, chartTitle(d)),
       analysisLink(d),
@@ -1135,7 +1260,13 @@ function deskPage(h: Home, current: string | undefined, main: (HTMLElement | nul
 async function deskAll() {
   const h = await loadHome();
   document.title = 'All islands · Storm safety';
-  deskPage(h, undefined, [cycloneSection(h), matrixSection(h, false), whereSection(h, false)]);
+  deskPage(h, undefined, [tabs('islands'), cycloneSection(h), matrixSection(h, false), whereSection(h, false)]);
+}
+
+async function deskResorts() {
+  const [h, r] = await Promise.all([loadHome(), loadResorts()]);
+  document.title = 'Resorts & airports · Storm safety';
+  deskPage(h, undefined, [tabs('resorts'), el('div', { class: 'heading' }, el('h1', {}, allIslandsAnswer(r.overview.islands, 'resort or airport'))), ...resortSections(r, false)]);
 }
 
 async function deskIsland(id: string) {
@@ -1143,8 +1274,14 @@ async function deskIsland(id: string) {
   version = d.version;
   document.title = `${d.island.name} · Storm safety`;
   deskPage(h, d.island.id, [
-    el('nav', { class: 'crumbs', 'aria-label': 'Breadcrumb' }, el('a', { href: '/', 'data-nav': true, class: 'pill-btn' }, '‹ All islands'), el('span', { class: 'sub' }, '›'), el('span', { class: 'here' }, d.island.name)),
-    el('section', { class: 'cols', 'aria-label': d.island.name }, el('div', { class: 'col' }, mmsLine(d), heading(d, 'big'), impactMeter(d)), el('div', { class: 'col' }, updateCard(d))),
+    el(
+      'nav',
+      { class: 'crumbs', 'aria-label': 'Breadcrumb' },
+      isResort(d) ? el('a', { href: '/resorts', 'data-nav': true, class: 'pill-btn' }, '‹ Resorts & airports') : el('a', { href: '/', 'data-nav': true, class: 'pill-btn' }, '‹ All islands'),
+      el('span', { class: 'sub' }, '›'),
+      el('span', { class: 'here' }, d.island.name),
+    ),
+    el('section', { class: 'cols', 'aria-label': d.island.name }, el('div', { class: 'col' }, mmsLine(d), heading(d, 'big'), placeNote(d), impactMeter(d), airportNow(d)), el('div', { class: 'col' }, updateCard(d))),
     chartBlock(d, 'decision', undefined, `${d.island.name} · ${chartTitle(d).replace(/^T/, 't')}`),
     el('section', { class: 'details', 'aria-label': 'Details' }, el('h2', {}, 'Details'), el('div', { class: 'narrow' }, ...stormRows(d), figures(d), mmsSection(d)), notes()),
     el(

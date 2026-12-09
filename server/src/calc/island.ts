@@ -8,7 +8,7 @@ import { blend, rollingSum, windows } from './series.ts';
 import { categorize, categoryChanges, rapidIntensification, scale, ktToKmh, AVERAGING_MIN, type Agency } from './severity.ts';
 import { hourlyTrack, closestApproach, windowsInsideRadius, motion, distanceSeries, type AdvPoint } from './storm.ts';
 import { hazardLevels, levelReason, rainLevels, rainAtHighTide, rainOutlook, pastRain } from './levels.ts';
-import { cellKey } from '../islands.ts';
+import { cellKey, resortPlaces } from '../islands.ts';
 import { imdStageNow } from '../sources/imd.ts';
 import { activeAlerts, alertsAt, atollForAlerts, levelRank, type ParsedAlert } from '../sources/mms.ts';
 import { trustTiers, type Tier } from './scores.ts';
@@ -17,6 +17,7 @@ const H = 3600;
 const ATMOS = ['wind', 'gust', 'rain', 'mslp', 'cape'] as const;
 const MARINE = ['hs', 'sw_h', 'sw_t', 'sw_dir', 'ws_h', 'ws_t', 'sea_level'] as const;
 
+/** An inhabited island, or a resort or airport, which is viewed the same way. */
 export interface Island {
   id: string;
   name: string;
@@ -24,10 +25,18 @@ export interface Island {
   lat: number;
   lon: number;
   location_id: string;
+  kind: 'island' | 'resort' | 'airport';
+  /** Resorts and airports only: how far away their forecast is read. */
+  forecastKm: number | null;
+  iata: string | null;
+  icao: string | null;
 }
 
 export function getIsland(db: DB, id: string): Island | undefined {
-  return db.prepare('SELECT id, name, atoll, lat, lon, location_id FROM islands WHERE id = ?').get(id) as Island | undefined;
+  const isl = db.prepare('SELECT id, name, atoll, lat, lon, location_id FROM islands WHERE id = ?').get(id) as Omit<Island, 'kind' | 'forecastKm' | 'iata' | 'icao'> | undefined;
+  if (isl) return { ...isl, kind: 'island', forecastKm: null, iata: null, icao: null };
+  const p = resortPlaces(db).find((r) => r.id === id);
+  return p && { id: p.id, name: p.name, atoll: p.atoll, lat: p.lat, lon: p.lon, location_id: p.location_id, kind: p.kind, forecastKm: p.forecastKm, iata: p.iata, icao: p.icao };
 }
 
 /** Hour axis: from 00:00 Maldives time today to 4 days later. */
@@ -274,11 +283,46 @@ function forecastAsOf(db: DB, locationId: string, times: number[], asOf: number,
   return { per, included, blendOf: (v: string) => blend(rowsFor(v)) };
 }
 
+// A station this close is on the airfield itself.
+const AIRFIELD_KM = 3;
+type NearStation = { station: string; name: string | null; km: number };
+
+/** An airport's own latest report: its METAR, and the MMS station on the airfield (which reports rain only). */
+function airportReport(db: DB, metar: NearStation | undefined, mms: NearStation | undefined) {
+  const m = metar && metar.km <= AIRFIELD_KM ? metar : undefined;
+  const g = mms && mms.km <= AIRFIELD_KM ? mms : undefined;
+  const rows = m
+    ? (db
+        .prepare(`SELECT variable, value, obs_time t FROM observations WHERE source = 'metar' AND station = ? AND obs_time = (SELECT MAX(obs_time) FROM observations WHERE source = 'metar' AND station = ?)`)
+        .all(m.station, m.station) as { variable: string; value: number; t: number }[])
+    : [];
+  const v = (k: string) => rows.find((r) => r.variable === k)?.value ?? null;
+  const t = rows[0]?.t;
+  const rain = g ? (db.prepare(`SELECT obs_time t, value v FROM observations WHERE source = 'mms' AND station = ? AND variable = 'rain_1h' ORDER BY obs_time DESC LIMIT 1`).get(g.station) as { t: number; v: number } | undefined) : undefined;
+  return {
+    metar:
+      m && t !== undefined
+        ? {
+            station: m.station,
+            name: m.name,
+            t,
+            wind: v('wind'),
+            gust: v('gust'),
+            wdir: v('wdir'),
+            mslp: v('mslp'),
+            temp: v('temp'),
+            raw: (db.prepare(`SELECT raw FROM raw_reports WHERE source = 'metar' AND station = ? AND obs_time = ?`).get(m.station, t) as { raw: string } | undefined)?.raw ?? null,
+          }
+        : null,
+    mmsRain: g && rain ? { station: g.station, name: g.name, t: rain.t, mm: rain.v } : null,
+  };
+}
+
 /** `since`: where the time axis starts (default a day back; the analysis asks for the storm's start). */
 /** Axis to the end of the model data, starting with span 'today' at Maldives midnight today, with 'storm'
  * when the storm coming closest formed (at most a week back); by default a day back, 4 days ahead. */
-export function islandView(db: DB, islandId: string, now = nowS(), span?: 'storm' | 'today') {
-  const isl = getIsland(db, islandId);
+export function islandView(db: DB, island: string | Island, now = nowS(), span?: 'storm' | 'today') {
+  const isl = typeof island === 'string' ? getIsland(db, island) : island;
   if (!isl) return null;
   const storms = stormViews(db, isl, now);
   const mainStorm = [...storms].sort((a, b) => (a.closest?.km ?? 1e9) - (b.closest?.km ?? 1e9))[0];
@@ -384,6 +428,7 @@ export function islandView(db: DB, islandId: string, now = nowS(), span?: 'storm
     : null;
   // Rain already fallen: the nearest MMS rain gauge's hours where it has them, the blend otherwise.
   const rainGauge = nearest('mms');
+  const here = isl.kind === 'airport' ? airportReport(db, airport, rainGauge) : null;
   const nowH = Math.floor(now / H) * H;
   const measuredRain = new Map<number, number>(
     rainGauge
@@ -486,6 +531,7 @@ export function islandView(db: DB, islandId: string, now = nowS(), span?: 'storm
     waveModels: WAVE_MODELS.filter((m) => m.id !== 'meteofrance_currents').map((m) => m.label),
     issues,
     measured,
+    here,
     pressureTrend,
     gauge: gaugeSeries,
   };

@@ -3,7 +3,8 @@
 import type { DB } from '../db.ts';
 import { kvGet, kvSet } from '../db.ts';
 import { nowS } from '../time.ts';
-import { islandView } from './island.ts';
+import { resortPlaces } from '../islands.ts';
+import { islandView, type Island } from './island.ts';
 
 export interface IslandSummary {
   id: string;
@@ -30,20 +31,47 @@ export interface IslandSummary {
   closestAt: number | null;
 }
 
-export interface Overview {
+export interface ResortSummary extends IslandSummary {
+  kind: 'resort' | 'airport';
+  forecastKm: number;
+  iata: string | null;
+  icao: string | null;
+}
+
+/** `islands` holds the rows: inhabited islands, or in the resorts overview resorts and airports. */
+export interface Overview<Row extends IslandSummary = IslandSummary> {
   generatedAt: number;
   latestRun: number;
   times: number[];
-  islands: IslandSummary[];
+  islands: Row[];
 }
 
 export function buildOverview(db: DB, now = nowS()): Overview | null {
   const ids = (db.prepare('SELECT id FROM islands ORDER BY id').all() as { id: string }[]).map((r) => r.id);
+  return summarize(db, ids, now);
+}
+
+/** The same summary for resorts and airports, each read at its own position and forecast location. */
+export function buildResortOverview(db: DB, now = nowS()): Overview<ResortSummary> | null {
+  const places = resortPlaces(db);
+  const o = summarize(db, places, now);
+  if (!o) return null;
+  const byId = new Map(places.map((p) => [p.id, p]));
+  return {
+    ...o,
+    islands: o.islands.map((r) => {
+      const p = byId.get(r.id)!;
+      return { ...r, kind: p.kind, forecastKm: p.forecastKm, iata: p.iata, icao: p.icao };
+    }),
+  };
+}
+
+function summarize(db: DB, places: (string | Island)[], now: number): Overview | null {
   const islands: IslandSummary[] = [];
   let times: number[] = [];
   let latestRun = 0;
-  for (const id of ids) {
-    const v = islandView(db, id, now);
+  for (const place of places) {
+    const v = islandView(db, place, now);
     if (!v) continue;
     times = v.times;
     latestRun = v.latestRun;
@@ -87,9 +115,11 @@ export function buildOverview(db: DB, now = nowS()): Overview | null {
 export function computeOverview(db: DB, now = nowS()): number {
   const o = buildOverview(db, now);
   if (o) kvSet(db, 'overview', JSON.stringify(o));
-  return o ? o.islands.length : 0;
+  const r = buildResortOverview(db, now);
+  if (r) kvSet(db, 'overview-resorts', JSON.stringify(r));
+  return (o ? o.islands.length : 0) + (r ? r.islands.length : 0);
 }
 
-export function storedOverview(db: DB): string | undefined {
-  return kvGet(db, 'overview');
+export function storedOverview(db: DB, which: 'islands' | 'resorts' = 'islands'): string | undefined {
+  return kvGet(db, which === 'islands' ? 'overview' : 'overview-resorts');
 }

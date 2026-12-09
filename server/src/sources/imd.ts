@@ -4,10 +4,12 @@
 // do not match its knots, so only the knots are used.
 import type { DB } from '../db.ts';
 import { tx, markSource } from '../db.ts';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { extractText, getDocumentProxy } from 'unpdf';
 import { fetchBytes, fetchText } from '../net.ts';
 import { nowS } from '../time.ts';
 import { scale } from '../calc/severity.ts';
+import { distanceKm, lerpPos } from '../geo.ts';
 
 const TRACK_PAGE = 'https://dss.imd.gov.in/dwr_img/GIS/cyclone.html';
 // RSMC home page: its headline names each system's stage as of IMD's latest bulletin, which the track
@@ -86,6 +88,11 @@ export function parseImdHeadline(html: string): { name: string; category: string
 // National bulletin (PDF), every 3 hours in a cyclone: newer than the track page, and the only place IMD
 // states its sustained wind as a range, gusts and storm surge. Each upload gets a new file name.
 const NATIONAL_BULLETIN = /href="(uploads\/archive\/\d+\/\w+\.pdf)"[^>]*>\s*National Bulletin\s*</;
+// The archive's first page lists the 30 newest national bulletins, newest first: the earlier forecasts.
+const BULLETIN_ARCHIVE = 'https://rsmcnewdelhi.imd.gov.in/archive-information.php?internal_menu=MQ%3D%3D&menu_id=NA%3D%3D';
+const ARCHIVE_ROW = /National Bulletin based on[^<]*<\/td>(?:(?!<\/tr>)[\s\S])*?href="(uploads\/archive\/\d+\/\w+\.pdf)"/g;
+// A fresh install catches up over a few runs instead of fetching 30 PDFs (up to 4 MB each) at once.
+const MAX_NEW_BULLETINS = 6;
 const IST_S = 5.5 * 3600;
 // A PDF's text breaks lines wherever the page did, even inside a stage name.
 const STAGE_NAMES = 'Super Cyclonic Storm|Extremely Severe Cyclonic Storm|Very Severe Cyclonic Storm|Severe Cyclonic Storm|Cyclonic Storm|Deep Depression|Depression|Well Marked Low Pressure Area|Low Pressure Area'.replace(/ /g, String.raw`\s+`);
@@ -141,11 +148,13 @@ export async function bulletinText(pdf: Uint8Array): Promise<string> {
   }
 }
 
+/** A PDF with no bulletin number in its text: IMD has published a "NO WARNINGS" image as a national bulletin. */
+export class NotABulletinError extends Error {}
+
 /** Read IMD's national bulletin. A part it does not state is null (or empty), never guessed. Pure. */
 export function parseBulletin(text: string): Bulletin {
   const number = /NATIONAL\s+BULLETIN\s+NO\.\s*(\d+)/i.exec(text)?.[1];
-  // A scanned bulletin has no text to read; recording it as read would hide that.
-  if (!number) throw new Error('IMD bulletin: not a national bulletin, or a scan without text');
+  if (!number) throw new NotABulletinError('IMD bulletin: not a national bulletin (no bulletin number in its text)');
   const issue = /TIME\s+OF\s+ISSUE:\s*(\d{4})\s*HOURS\s+IST\s*DATED:\s*(\d\d)\.(\d\d)\.(\d{4})/i.exec(text);
   // "Subject:" or "Sub:", up to the first sentence of the text proper. The stage is the one it names
   // first, unless it says the system weakened or intensified into another (the last bulletin does).
@@ -154,10 +163,15 @@ export function parseBulletin(text: string): Bulletin {
     new RegExp(`(?:weakened|intensified)\\s+into\\s+an?\\s+(${STAGE_NAMES})`, 'i').exec(subject)?.[1] ?? new RegExp(`^(?:The\\s+)?(${STAGE_NAMES})`, 'i').exec(subject)?.[1];
   // Kaani (Pronounced as Kaani), “Akvan” [Pronunciation: Akvan], or “Akvan” alone in a remnant's bulletin.
   const named = /[“"]([A-Z][a-zA-Z]+)[”"]|\b([A-Z][a-zA-Z]+)\s*[([]\s*Pronounc/.exec(subject);
-  const pos = new RegExp(
-    String.raw`lay\s+cent(?:er|r)ed\s+at\s+(\d{4})\s*hours\s+IST\s+of\s+(?:\w+,?\s+the\s+)?(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]+),?\s*(\d{4}),?[\s\S]{0,200}?near\s+Latitude\s+(\d+(?:\.\d+)?)\s*°\s*([NS])\s*and\s+Longitude\s+(\d+(?:\.\d+)?)\s*°\s*([EW])`,
-    'i',
-  ).exec(text);
+  const when = String.raw`(\d{4})\s*hours\s+IST\s+of\s+(?:\w+,?\s+the\s+)?(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]+),?\s*(\d{4})`;
+  const where = String.raw`(?:near\s+|\()Latitude\s+(\d+(?:\.\d+)?)\s*°\s*([NS])\s*and\s+Longitude\s+(\d+(?:\.\d+)?)\s*°\s*([EW])`;
+  // The first time stated with a position: "lay centered at <time> … near <position>", "weakened into a Deep
+  // Depression over <place> at <time>, near <position>", or after landfall "lay centred over <place> near
+  // <position>, at <time>". Positions are "near Latitude …" or "(Latitude …".
+  const timeFirst = new RegExp(String.raw`\bat\s+${when},?[\s\S]{0,200}?${where}`, 'i').exec(text);
+  const placeFirst = timeFirst ? null : new RegExp(String.raw`${where},?\s+at\s+${when}`, 'i').exec(text);
+  // Groups as [hhmm, day, month, year, lat, N/S, lon, E/W].
+  const pos = timeFirst ? timeFirst.slice(0, 9) : placeFirst ? [placeFirst[0], ...placeFirst.slice(5, 9), ...placeFirst.slice(1, 5)] : null;
   const month = pos ? MONTHS.indexOf(pos[3].toLowerCase()) : -1;
   const baseTime = pos && month >= 0 ? istToUtc(Number(pos[4]), month, Number(pos[2]), pos[1]) : null;
 
@@ -167,7 +181,7 @@ export function parseBulletin(text: string): Bulletin {
   const motion = mv && point >= 0 ? { bearingDeg: point * 22.5, kmh: Number(mv[2]), hours: Number(mv[3]) } : null;
 
   // Forecast table rows: "09.12.26/2030 1.5/77.8 90-100 gusting to 110 Severe Cyclonic Storm" (IST, °N/°E).
-  const ROW = new RegExp(String.raw`^(\d\d)\.(\d\d)\.(\d\d)\/(\d{4})\s+(\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)\s+(\d+)\s*-\s*(\d+)\s+gusting\s+to\s+(\d+)\s+(${STAGE_NAMES})\s*$`, 'gim');
+  const ROW = new RegExp(String.raw`^(\d\d)\.(\d\d)\.(\d\d)\/(\d{4})\s+(\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)\s+(\d+)\s*-\s*(\d+)\s+gusting\s+to\s*(\d+)\s+(${STAGE_NAMES})\s*$`, 'gim');
   const rowStarts = text.match(/^\d\d\.\d\d\.\d\d\/\d{4}\s/gm)?.length ?? 0;
   const points: BulletinPoint[] = [...text.matchAll(ROW)].map((r) => ({
     t: istToUtc(2000 + Number(r[3]), Number(r[2]) - 1, Number(r[1]), r[4]),
@@ -208,62 +222,152 @@ export function parseBulletin(text: string): Bulletin {
   };
 }
 
-/** Read IMD's latest national bulletin, unless already read, and store it as an IMD advisory (its
- * table, sustained wind as the middle of IMD's range) and its position as an observed fix. */
-async function syncBulletin(db: DB, home: string): Promise<number> {
-  const path = NATIONAL_BULLETIN.exec(home)?.[1];
-  if (!path) return 0;
-  const url = new URL(path, HOME_PAGE).href;
-  // Only an optimisation: two instances may both read it, and every insert below is idempotent.
-  if (db.prepare('SELECT 1 FROM imd_bulletins WHERE url = ?').get(url)) return 0;
-  const text = await bulletinText(await fetchBytes(url, { maxBytes: 10 * 1024 * 1024, timeoutMs: 60_000 }));
-  const b = parseBulletin(text);
-  const now = nowS();
-  const storm = b.name
-    ? (db.prepare(`SELECT id FROM storms WHERE basin = 'NIO' AND UPPER(name) = ? AND last_seen > ?`).get(b.name, now - 18 * 3600) as { id: string } | undefined)
-    : undefined;
-  // A recent bulletin on a storm not tracked yet is read again next time rather than lost; an old one
-  // (the last bulletin stays linked after a storm ends) is recorded so it is not downloaded again.
-  if (b.name && !storm && b.issuedAt !== null && b.issuedAt > now - 18 * 3600) return 0;
+// A depression's bulletin names no storm, so it is matched by position. IMD's and JTWC's centres of a
+// depression often differ by 50–150 km; two systems within 250 km of each other are rare in the North
+// Indian Ocean (they would interact). The storm needs a fix within 12 h of the bulletin's time.
+const MATCH_KM = 250;
+const MATCH_S = 12 * 3600;
+// How long a stored bulletin waits for its storm to be tracked: JTWC follows IMD within days.
+const LINK_WAIT_S = 7 * 86400;
+
+/** The one NIO storm whose observed track (JTWC best track and analyses, IMD's fixes), interpolated to `t`,
+ * lies within MATCH_KM of `pos`. Undefined when none does, or more than one. */
+function stormNear(db: DB, t: number, pos: { lat: number; lon: number }): string | undefined {
+  const fixes = db
+    .prepare(
+      `SELECT f.storm_id, f.t, f.lat, f.lon FROM (
+         SELECT storm_id, run_time AS t, lat, lon FROM model_tracks WHERE model IN ('BEST', 'IMD_OBS') AND tau = 0 AND run_time BETWEEN ? AND ?
+         UNION ALL
+         SELECT a.storm_id, p.valid_time, p.lat, p.lon FROM advisories a JOIN advisory_points p ON p.advisory_id = a.id
+           WHERE a.agency = 'JTWC' AND p.tau = 0 AND p.valid_time BETWEEN ? AND ?
+       ) f JOIN storms s ON s.id = f.storm_id WHERE s.basin = 'NIO' ORDER BY f.t`,
+    )
+    .all(t - MATCH_S, t + MATCH_S, t - MATCH_S, t + MATCH_S) as { storm_id: string; t: number; lat: number; lon: number }[];
+  const near = new Set<string>();
+  for (const id of new Set(fixes.map((f) => f.storm_id))) {
+    const own = fixes.filter((f) => f.storm_id === id);
+    const before = own.findLast((f) => f.t <= t);
+    const after = own.find((f) => f.t >= t);
+    const at = before && after ? (after.t > before.t ? lerpPos(before, after, (t - before.t) / (after.t - before.t)) : before) : (before ?? after);
+    if (at && distanceKm(at, pos) <= MATCH_KM) near.add(id);
+  }
+  return near.size === 1 ? [...near][0] : undefined;
+}
+
+/** The tracked storm a bulletin is about: by name, or by position when it names none. */
+function stormFor(db: DB, b: Bulletin, now: number): string | undefined {
+  if (b.name)
+    return (db.prepare(`SELECT id FROM storms WHERE basin = 'NIO' AND UPPER(name) = ? AND last_seen > ?`).get(b.name, now - 18 * 3600) as { id: string } | undefined)?.id;
+  return b.position && b.baseTime !== null ? stormNear(db, b.baseTime, b.position) : undefined;
+}
+
+/** Store a read bulletin: with its storm, as an IMD advisory (its table, sustained wind as the middle of IMD's
+ * range) and its position as an observed fix; without one, unlinked, to be linked once its storm is tracked. */
+function storeBulletin(db: DB, url: string, text: string, b: Bulletin, stormId: string | undefined, now: number): number {
   let added = 0;
   tx(db, () => {
     let advisoryId: number | null = null;
-    if (storm && b.number && b.baseTime !== null && b.points.length) {
+    if (stormId && b.number && b.baseTime !== null && b.points.length) {
       const r = db
         .prepare(
           `INSERT OR IGNORE INTO advisories (agency, storm_id, number, base_time, issued_at, fetched_at, wind_avg_min, raw)
            VALUES ('IMD', ?, ?, ?, ?, ?, 3, ?)`,
         )
-        .run(storm.id, `NB${b.number}`, b.baseTime, b.issuedAt, now, text.slice(0, 200_000));
+        .run(stormId, `NB${b.number}`, b.baseTime, b.issuedAt, now, text.slice(0, 200_000));
       if (Number(r.changes) > 0) {
         advisoryId = Number(r.lastInsertRowid);
         added++;
         const ins = db.prepare(`INSERT INTO advisory_points (advisory_id, tau, valid_time, lat, lon, vmax_kt, gust_kt) VALUES (?, ?, ?, ?, ?, ?, ?)`);
         for (const p of b.points) ins.run(advisoryId, (p.t - b.baseTime) / 3600, p.t, p.lat, p.lon, (p.minKmh + p.maxKmh) / 2 / 1.852, p.gustKmh / 1.852);
       } else {
-        advisoryId = (db.prepare(`SELECT id FROM advisories WHERE agency = 'IMD' AND storm_id = ? AND number = ? AND base_time = ?`).get(storm.id, `NB${b.number}`, b.baseTime) as { id: number }).id;
+        advisoryId = (db.prepare(`SELECT id FROM advisories WHERE agency = 'IMD' AND storm_id = ? AND number = ? AND base_time = ?`).get(stormId, `NB${b.number}`, b.baseTime) as { id: number }).id;
       }
-      // The track page's knots, when it has this fix, are IMD's own figure, so they are kept.
+    }
+    // A bulletin without a table still states where the system was. The track page's knots, when it has
+    // this fix, are IMD's own figure, so they are kept.
+    if (stormId && b.baseTime !== null && b.position) {
       const at = b.points.find((p) => p.t === b.baseTime);
-      if (b.position)
-        added += Number(
+      added += Number(
         db
           .prepare(
             `INSERT INTO model_tracks (storm_id, model, run_time, tau, lat, lon, vmax_kt, mslp_hpa, source, fetched_at)
              VALUES (?, 'IMD_OBS', ?, 0, ?, ?, ?, NULL, 'imd', ?) ON CONFLICT DO NOTHING`,
           )
-          .run(storm.id, b.baseTime, b.position.lat, b.position.lon, at ? (at.minKmh + at.maxKmh) / 2 / 1.852 : null, now).changes,
+          .run(stormId, b.baseTime, b.position.lat, b.position.lon, at ? (at.minKmh + at.maxKmh) / 2 / 1.852 : null, now).changes,
       );
     }
     db.prepare(
-      `INSERT OR IGNORE INTO imd_bulletins (url, advisory_id, storm_id, number, issued_at, parsed, text, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(url, advisoryId, storm?.id ?? null, b.number, b.issuedAt, JSON.stringify(b), text.slice(0, 200_000), now);
+      `INSERT INTO imd_bulletins (url, advisory_id, storm_id, number, issued_at, parsed, text, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (url) DO UPDATE SET advisory_id = excluded.advisory_id, storm_id = excluded.storm_id, number = excluded.number,
+         issued_at = excluded.issued_at, parsed = excluded.parsed WHERE imd_bulletins.storm_id IS NULL`,
+    ).run(url, advisoryId, stormId ?? null, b.number, b.issuedAt, JSON.stringify(b), text.slice(0, 200_000), now);
   });
   return added;
 }
 
+/** Download, read and store one national bulletin. One that cannot be read is recorded too, so it is not
+ * fetched every run; `error` says why, unless it is not a bulletin at all. */
+async function importBulletin(db: DB, url: string): Promise<{ added: number; error: string | null }> {
+  const text = await bulletinText(await fetchBytes(url, { maxBytes: 10 * 1024 * 1024, timeoutMs: 60_000 }));
+  const now = nowS();
+  let b: Bulletin;
+  try {
+    b = parseBulletin(text);
+  } catch (e) {
+    db.prepare(`INSERT OR IGNORE INTO imd_bulletins (url, advisory_id, storm_id, number, issued_at, parsed, text, fetched_at) VALUES (?, NULL, NULL, NULL, NULL, ?, ?, ?)`).run(
+      url,
+      JSON.stringify({ error: (e as Error).message }),
+      text.slice(0, 200_000),
+      now,
+    );
+    return { added: 0, error: e instanceof NotABulletinError ? null : (e as Error).message };
+  }
+  return { added: storeBulletin(db, url, text, b, stormFor(db, b, now), now), error: null };
+}
+
+/** Read again, from their stored text (no download), recent bulletins not linked to a storm: their storm may
+ * be tracked now, and one this parser could not read before may be readable now. */
+function linkWaitingBulletins(db: DB, now: number): number {
+  const waiting = db
+    .prepare(`SELECT url, number, text FROM imd_bulletins WHERE storm_id IS NULL AND fetched_at > ?`)
+    .all(now - LINK_WAIT_S) as { url: string; number: string | null; text: string }[];
+  let added = 0;
+  for (const w of waiting) {
+    let b: Bulletin;
+    try {
+      b = parseBulletin(w.text);
+    } catch {
+      continue; // reported when it was downloaded
+    }
+    const stormId = stormFor(db, b, now);
+    if (stormId || w.number === null) added += storeBulletin(db, w.url, w.text, b, stormId, now);
+  }
+  return added;
+}
+
+/** Read the national bulletins not read yet: the home page's current one and the archive's, newest first, a
+ * few per run, one at a time. */
+async function syncBulletins(db: DB, home: string, pauseMs: number): Promise<number> {
+  let added = linkWaitingBulletins(db, nowS());
+  const archive = await fetchText(BULLETIN_ARCHIVE, { maxBytes: 2 * 1024 * 1024 });
+  const paths = [NATIONAL_BULLETIN.exec(home)?.[1], ...[...archive.matchAll(ARCHIVE_ROW)].map((m) => m[1])].filter((p) => p !== undefined);
+  // Only an optimisation: two instances may both read one, and every insert is idempotent.
+  const seen = db.prepare('SELECT 1 FROM imd_bulletins WHERE url = ?');
+  const urls = [...new Set(paths.map((p) => new URL(p, HOME_PAGE).href))].filter((u) => !seen.get(u)).slice(0, MAX_NEW_BULLETINS);
+  const unreadable: string[] = [];
+  for (const [i, url] of urls.entries()) {
+    if (i) await sleep(pauseMs);
+    const r = await importBulletin(db, url);
+    added += r.added;
+    if (r.error) unreadable.push(`${url}: ${r.error}`);
+  }
+  // Already recorded, so this is reported once rather than every run.
+  if (unreadable.length) throw new Error(`IMD bulletins not readable: ${unreadable.join('; ')}`);
+  return added;
+}
+
 /** Store IMD's observed track (as model 'IMD_OBS', like JTWC's best track) and its forecast as an advisory. */
-export async function syncImd(db: DB): Promise<number> {
+export async function syncImd(db: DB, pauseMs = 3000): Promise<number> {
   try {
     const track = parseImdTrack(await fetchText(TRACK_PAGE, { maxBytes: 2 * 1024 * 1024 }));
     const now = nowS();
@@ -311,7 +415,7 @@ export async function syncImd(db: DB): Promise<number> {
           .run(id, now, h.category, id, h.category).changes,
       );
     }
-    added += await syncBulletin(db, home);
+    added += await syncBulletins(db, home, pauseMs);
     markSource(db, 'imd', true, { dataTime: track?.baseTime });
     return added;
   } catch (e) {

@@ -168,7 +168,8 @@ export interface Issue {
 export interface IslandData {
   ages: Ages;
   version: number;
-  island: { id: string; name: string; atoll: string; lat: number; lon: number };
+  /** forecastKm, iata and icao are set for resorts and airports only (absent from a server not yet restarted). */
+  island: { id: string; name: string; atoll: string; lat: number; lon: number; kind?: 'island' | 'resort' | 'airport'; forecastKm?: number | null; iata?: string | null; icao?: string | null };
   generatedAt: number;
   times: number[];
   latestRun: number;
@@ -193,6 +194,11 @@ export interface IslandData {
   waveModels: string[];
   issues: Issue[];
   measured: { station: string; name: string | null; km: number; wind: { t: number; v: number }[]; gust: { t: number; v: number }[]; mslp: { t: number; v: number }[] } | null;
+  /** An airport's own latest METAR and the rain at the MMS station on its airfield; null for islands and resorts. */
+  here?: {
+    metar: { station: string; name: string | null; t: number; wind: number | null; gust: number | null; wdir: number | null; mslp: number | null; temp: number | null; raw: string | null } | null;
+    mmsRain: { station: string; name: string | null; t: number; mm: number } | null;
+  } | null;
   pressureTrend: { now: number; change3h: number; at: number } | null;
   gauge: { station: string; km: number; points: { t: number; v: number }[]; note: string } | null;
   /** From MMS's open feed (server sources/mms.ts); absent from a server not yet restarted. */
@@ -257,11 +263,19 @@ export interface IslandSummary {
   closestKm: number | null;
   closestAt: number | null;
 }
-export interface OverviewData {
+export interface ResortSummary extends IslandSummary {
+  kind: 'resort' | 'airport';
+  /** From the resort or airport to the point its forecast is read at. */
+  forecastKm: number;
+  iata: string | null;
+  icao: string | null;
+}
+/** /api/overview, or with resorts and airports as the rows, /api/resorts. */
+export interface OverviewData<Row extends IslandSummary = IslandSummary> {
   ages: Ages;
   version: number;
   mmsIssued: number | null;
-  overview: { generatedAt: number; latestRun: number; times: number[]; islands: IslandSummary[] };
+  overview: { generatedAt: number; latestRun: number; times: number[]; islands: Row[] };
 }
 export interface MapStorm {
   id: string;
@@ -270,7 +284,8 @@ export interface MapStorm {
   agency: string | null;
   advisory: { number: string; baseTime: number } | null;
   track: { t: number; tau: number; lat: number; lon: number; windKmh: number | null; category: string | null; galeKm: number | null; speedKmh: number | null; windRangeKmh?: [number, number] | null; gustKmh?: number | null }[];
-  earlier: { baseTime: number; points: { t: number; lat: number; lon: number }[] }[];
+  /** Earlier forecasts about 6, 12, 24 and 48 h older than the latest; an age the leading agency lacks comes from the other. */
+  earlier: { agency?: string; baseTime: number; points: { t: number; lat: number; lon: number }[] }[];
   /** Observed track of the leading agency (IMD's or JTWC's best track); category on its scale. */
   best: { t: number; lat: number; lon: number; windKmh: number | null; category: string | null; speedKmh: number | null }[];
   /** Forward motion over at least 6 h of observed track. */

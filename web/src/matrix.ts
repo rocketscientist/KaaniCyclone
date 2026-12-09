@@ -11,7 +11,7 @@ const mode = (a: number[]): number | null => {
   for (const [v, c] of n) if (best === null || c > (n.get(best) ?? 0)) best = v;
   return best;
 };
-const isles = (n: number) => `${n} island${n === 1 ? '' : 's'}`;
+const isles = (n: number, noun = 'island') => `${n} ${noun}${n === 1 ? '' : 's'}`;
 // Name lists only while they stay readable; beyond that the count says enough.
 const named = (a: Row[]) => (a.length && a.length <= 4 ? ` (${a.map((r) => r.name).join(', ')})` : '');
 const shiftH = (r: Row) => (r.worst && r.prevWorstStart !== null ? Math.round((r.worst.start - r.prevWorstStart) / H) : 0);
@@ -25,7 +25,8 @@ export function changedSince(r: Row): boolean {
 const hitOrder = (rows: Row[]) =>
   [...rows].sort((a, b) => (a.worst?.start ?? Infinity) - (b.worst?.start ?? Infinity) || b.maxLevel - a.maxLevel || a.name.localeCompare(b.name));
 
-export function sinceSummary(isl: Row[]): string {
+/** `noun`: what a row is, for the sentence ("3 islands up a level"). */
+export function sinceSummary(isl: Row[], noun = 'island'): string {
   const prevAt = mode(isl.flatMap((r) => (r.prevAsOf === null ? [] : [r.prevAsOf])));
   if (prevAt === null) return 'No earlier forecast to compare with yet.';
   const up = isl.filter((r) => r.prevMaxLevel !== null && r.maxLevel > r.prevMaxLevel);
@@ -33,10 +34,10 @@ export function sinceSummary(isl: Row[]): string {
   const out: string[] = [];
   if (up.length || down.length) {
     const oneStep = up.every((r) => r.maxLevel - (r.prevMaxLevel ?? 0) === 1);
-    const u = up.length ? `${isles(up.length)} up${oneStep ? ' a level' : ''}${named(up)}` : '';
-    const d = down.length ? `${up.length ? down.length : isles(down.length)} down${named(down)}` : '';
+    const u = up.length ? `${isles(up.length, noun)} up${oneStep ? ' a level' : ''}${named(up)}` : '';
+    const d = down.length ? `${up.length ? down.length : isles(down.length, noun)} down${named(down)}` : '';
     out.push(`${[u, d].filter(Boolean).join(', ')}.`);
-  } else out.push('no island changed level.');
+  } else out.push(`no ${noun} changed level.`);
   const later = isl.filter((r) => shiftH(r) >= 2);
   const earlier = isl.filter((r) => shiftH(r) <= -2);
   const [g, dir, other, otherDir] = later.length >= earlier.length ? [later, 'later', earlier, 'earlier'] : [earlier, 'earlier', later, 'later'];
@@ -46,7 +47,7 @@ export function sinceSummary(isl: Row[]): string {
     const b = Math.max(...hours);
     const day = mode(g.map((r) => Math.floor(((r.worst?.start ?? 0) + 5 * H) / 86400)));
     const dayName = day === null ? 'The' : `${dayLong(day * 86400 - 5 * H + 12 * H)}’s`;
-    out.push(`${dayName} worst moved ${a === b ? a : `${a}–${b}`} h ${dir} on ${isles(g.length)}${other.length ? `, ${otherDir} on ${other.length}` : ''}.`);
+    out.push(`${dayName} worst moved ${a === b ? a : `${a}–${b}`} h ${dir} on ${isles(g.length, noun)}${other.length ? `, ${otherDir} on ${other.length}` : ''}.`);
   }
   const differ = isl.filter((r) => r.mms && MMS_RANK[r.mms] !== r.maxLevel);
   // Impact level leads; a disagreement with MMS is worth a sentence only for a few named islands.
@@ -73,9 +74,9 @@ function corr(x: number[], y: number[]): number {
   return sxx && syy ? sxy / Math.sqrt(sxx * syy) : 0;
 }
 
-export function allIslandsAnswer(isl: Row[]): string {
+export function allIslandsAnswer(isl: Row[], any = 'island'): string {
   const hit = isl.filter((r): r is Row & { worst: { start: number; end: number } } => !!r.worst && r.maxLevel > 0);
-  if (!hit.length) return 'No threshold exceeded at any island in this forecast.';
+  if (!hit.length) return `No threshold exceeded at any ${any} in this forecast.`;
   const top = Math.max(...hit.map((r) => r.maxLevel));
   const g = hit.filter((r) => r.maxLevel === top);
   const a = Math.min(...g.map((r) => r.worst.start));
@@ -97,11 +98,11 @@ export function allIslandsAnswer(isl: Row[]): string {
   return `Worst ${when}${dir ? `, moving ${dir} across the ${region}atolls` : region ? ` in the ${region}atolls` : ''}.`;
 }
 
-export function matrix(o: OverviewData, rows: Row[], width: number, mine: Map<string, string | null>): SVGSVGElement {
+export function matrix(o: OverviewData, rows: Row[], width: number, mine: Map<string, string | null>, empty = 'No island to show.'): SVGSVGElement {
   const { times, generatedAt } = o.overview;
   if (!rows.length || times.length < 2) {
     const svg = s('svg', { width, height: 40, viewBox: `0 0 ${width} 40`, class: 'matrix mx', role: 'img' });
-    svg.append(s('text', { x: 0, y: 24, 'font-size': 13, class: 't-ink3' }, 'No island to show.'));
+    svg.append(s('text', { x: 0, y: 24, 'font-size': 13, class: 't-ink3' }, empty));
     return svg;
   }
   const t0 = times[0] ?? 0;

@@ -85,11 +85,9 @@ export function stormsForMap(db: DB, now = nowS()) {
     const advsOf = (agency: Agency) =>
       (
         db
-          .prepare('SELECT id, agency, number, base_time FROM advisories WHERE storm_id = ? AND agency = ? ORDER BY base_time DESC, issued_at IS NULL, id DESC LIMIT 8')
+          .prepare('SELECT id, agency, number, base_time FROM advisories WHERE storm_id = ? AND agency = ? ORDER BY base_time DESC, issued_at IS NULL, id DESC LIMIT 60')
           .all(s.id, agency) as AdvisoryRow[]
-      )
-        .filter((a, i, all) => i === 0 || all[i - 1].base_time !== a.base_time)
-        .slice(0, 4);
+      ).filter((a, i, all) => i === 0 || all[i - 1].base_time !== a.base_time);
     const jtwcAdvs = advsOf('JTWC');
     const imdAdvs = s.basin === 'NIO' ? advsOf('IMD') : [];
     // IMD is the WMO centre for the North Indian Ocean, so its track leads there, but only while it is as
@@ -150,7 +148,16 @@ export function stormsForMap(db: DB, now = nowS()) {
         })
       : [];
     const cone = coneFor(db, s.id, track, now);
-    const earlier = advs.slice(1, 4).map((a) => ({ baseTime: a.base_time, points: points(a.id).map((p) => ({ t: p.valid_time, lat: p.lat, lon: p.lon })) }));
+    // Earlier forecasts spread by age, not the last few: with a bulletin every 3 h those span only hours,
+    // too short to show a turn that develops over a day or two. An age the leading agency has nothing
+    // for (IMD's history is short) comes from the other agency, labelled with it.
+    const latestBase = advs[0]?.base_time ?? 0;
+    const others = imdLeads ? jtwcAdvs : imdAdvs;
+    const inSlot = (h: number) => (a: AdvisoryRow) => a.base_time <= latestBase - h * 3600 && a.base_time > latestBase - (h + 6) * 3600;
+    const earlierAdvs = [6, 12, 24, 48]
+      .map((h) => advs.find(inSlot(h)) ?? others.find(inSlot(h)))
+      .filter((a, i, all): a is AdvisoryRow => !!a && all.indexOf(a) === i);
+    const earlier = earlierAdvs.map((a) => ({ agency: a.agency, baseTime: a.base_time, points: points(a.id).map((p) => ({ t: p.valid_time, lat: p.lat, lon: p.lon })) }));
     // The leading agency's own observed track, so its winds (IMD 3-minute, JTWC 1-minute) take its own categories.
     const best = (
       db
@@ -410,13 +417,15 @@ export function startServer(db: DB): { server: Server; close: () => void } {
     res.json({ owner: isOwner(req) });
   });
 
-  app.get('/api/overview', requireOwner, (req, res) => {
-    NoQuery.parse(req.query);
-    const o = storedOverview(db);
-    if (!o) throw new HttpError(503, 'warming_up', 'The first forecasts are still being collected.');
-    const issued = Math.max(0, ...activeAlerts(db).map((a) => a.sent)) || null;
-    res.type('application/json').send(`{"ages":${JSON.stringify(sourceAges(db))},"version":${dataVersion(db)},"mmsIssued":${issued},"overview":${o}}`);
-  });
+  // All islands, or all resorts and airports: the same summary, stored by the scheduler.
+  for (const [path, which] of [['/api/overview', 'islands'], ['/api/resorts', 'resorts']] as const)
+    app.get(path, requireOwner, (req, res) => {
+      NoQuery.parse(req.query);
+      const o = storedOverview(db, which);
+      if (!o) throw new HttpError(503, 'warming_up', 'The first forecasts are still being collected.');
+      const issued = Math.max(0, ...activeAlerts(db).map((a) => a.sent)) || null;
+      res.type('application/json').send(`{"ages":${JSON.stringify(sourceAges(db))},"version":${dataVersion(db)},"mmsIssued":${issued},"overview":${o}}`);
+    });
 
   app.get('/api/islands', requireOwner, (req, res) => {
     NoQuery.parse(req.query);
@@ -430,8 +439,9 @@ export function startServer(db: DB): { server: Server; close: () => void } {
     const { span } = IslandQuery.parse(req.query);
     const v = islandView(db, id, undefined, span);
     if (!v) throw new HttpError(404, 'not_found', 'No island with that name.');
-    const { island, ...rest } = v;
-    res.json({ ages: sourceAges(db), version: dataVersion(db), island: { id: island.id, name: island.name, atoll: island.atoll, lat: island.lat, lon: island.lon }, ...rest, mms: mmsIslandView(db, island) });
+    const { island: i, ...rest } = v;
+    const island = { id: i.id, name: i.name, atoll: i.atoll, lat: i.lat, lon: i.lon, kind: i.kind, forecastKm: i.forecastKm, iata: i.iata, icao: i.icao };
+    res.json({ ages: sourceAges(db), version: dataVersion(db), island, ...rest, mms: mmsIslandView(db, i) });
   });
 
   app.get('/api/storms', requireOwner, (req, res) => {
@@ -492,7 +502,7 @@ export function startServer(db: DB): { server: Server; close: () => void } {
     FriendParams.parse(req.params);
     res.sendFile(`${WEB}public/friend.html`);
   });
-  app.get(['/', '/all', '/island/:id', '/analysis/:id'], (_req, res) => res.sendFile(`${WEB}public/index.html`));
+  app.get(['/', '/all', '/resorts', '/island/:id', '/analysis/:id'], (_req, res) => res.sendFile(`${WEB}public/index.html`));
 
   app.use(() => {
     throw new HttpError(404, 'not_found', 'Unknown address.');
