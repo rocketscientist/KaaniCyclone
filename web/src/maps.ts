@@ -206,9 +206,12 @@ function posAt<T extends LL & { t: number }>(path: readonly T[], t: number): LL 
   }
   return path.length === 1 && path[0]?.t === t ? path[0] : null;
 }
-/** The path point that ends the segment holding time t (its category is the one drawn there). */
+/** The path point that starts the segment holding time t: a category holds from the time it is given
+ * until the next point gives another, as in "became a Severe Cyclonic Storm at 17:00". */
 function pointAt(path: readonly Pt[], t: number): Pt | undefined {
-  return path.find((p) => p.t >= t) ?? path[path.length - 1];
+  let out = path[0];
+  for (const p of path) if (p.t <= t) out = p;
+  return out;
 }
 
 function closestToMaldives(st: MapStorm): number {
@@ -583,7 +586,7 @@ export function stormPathMap(storms: MapStorm[], isl: IslandSummary[], width: nu
     const b = at(path, i);
     const [x1, y1] = f.P(a.lat, a.lon);
     const [x2, y2] = f.P(b.lat, b.lon);
-    g.append(s('line', { x1, y1, x2, y2, class: `ln-cat ${ptClass(b)}`, 'stroke-width': b.observed ? 2.75 : 1.75, 'stroke-linecap': 'round' }));
+    g.append(s('line', { x1, y1, x2, y2, class: `ln-cat ${ptClass(a)}`, 'stroke-width': b.observed ? 2.75 : 1.75, 'stroke-linecap': 'round' }));
   }
   // Dots every 6 h: closer together means slower.
   const t0 = at(path, 0).t;
@@ -619,6 +622,20 @@ export function stormPathMap(storms: MapStorm[], isl: IslandSummary[], width: nu
   // Now, then labels in order of importance (each one only where it fits).
   const nowPt = current(main, pathNow(path, now.t), now.t);
   const nowCls = ptClass(nowPt);
+  // How far gale-force winds reach around the centre now, labelled along the ring's top in the longest
+  // wording the arc holds (this map's scale makes the ring small).
+  const gk = galeAt(main.track, now.t);
+  if (gk) {
+    const gr = f.px(gk);
+    g.append(s('circle', { cx: nowXY[0], cy: nowXY[1], r: gr, class: 'gale now' }));
+    const src = main.galeSource && main.galeSource !== main.agency ? ` (${main.galeSource})` : '';
+    const lab = [`gale-force winds out to ${Math.round(gk)} km${src}`, `gales to ${Math.round(gk)} km${src}`, `gales ${Math.round(gk)} km`].find((l) => textW(l, 8.5, 400) <= Math.PI * (gr + 3) * 0.8);
+    if (lab) {
+      const id = 'gale-arc-path';
+      g.append(s('path', { id, d: `M${nowXY[0] - gr - 3},${nowXY[1]} A${gr + 3},${gr + 3} 0 0 1 ${nowXY[0] + gr + 3},${nowXY[1]}`, fill: 'none' }));
+      g.append(s('text', { 'font-size': 8.5, class: 't-ink2 mhalo' }, s('textPath', { href: `#${id}`, startOffset: '50%', 'text-anchor': 'middle' }, lab)));
+    }
+  }
   g.append(s('circle', { cx: nowXY[0], cy: nowXY[1], r: 8, class: `ln-cat ${nowCls} now-ring` }));
   g.append(s('circle', { cx: nowXY[0], cy: nowXY[1], r: 4.5, class: `f-cat ${nowCls} mstroke`, 'stroke-width': 1.5 }));
   const nowLab = `${name} now`;
@@ -630,14 +647,21 @@ export function stormPathMap(storms: MapStorm[], isl: IslandSummary[], width: nu
   const size = big ? 9 : 8.5;
   // Speed changes along the forecast: "+3 km/h" on the line, when and how fast on hover. Observed
   // fixes are left out: a re-analysed fix can move a past position by 100 km and fake a jump.
-  // 0.1° positions make ±2 km/h noise, so only changes of 3 km/h or more are marked.
+  // 0.1° positions (about 11 km) make up to about 2 km/h of noise over a 6-hour step and half that over
+  // 12 hours: so changes of 3 km/h or more are marked, and 2 km/h where both steps are 12 hours or longer.
   let lastV: number | null = null;
-  for (const p of path) {
+  let lastStepH = 0;
+  for (let i = 0; i < path.length; i++) {
+    const p = at(path, i);
     const v = p.speedKmh;
     if (v === null || p.observed) continue;
+    const stepH = i > 0 ? (p.t - at(path, i - 1).t) / H : 0;
     const prev = lastV;
+    const prevStepH = lastStepH;
     lastV = v;
-    if (prev === null || Math.abs(v - prev) < 3) continue;
+    lastStepH = stepH;
+    const min = stepH >= 12 && prevStepH >= 12 ? 2 : 3;
+    if (prev === null || Math.abs(v - prev) < min) continue;
     const [x, y] = f.P(p.lat, p.lon);
     if (!f.inside([x, y])) continue;
     const lab = `${v > prev ? '+' : '−'}${Math.abs(v - prev)} km/h`;
@@ -702,7 +726,7 @@ function atollLabels(g: SVGGElement, f: Frame, placer: Placer, isl: IslandSummar
   }
 }
 
-/** Category drawn at time t: the point ending that segment. */
+/** Category drawn at time t: the point starting that segment. */
 function pathNow(path: Pt[], t: number): Pt {
   return pointAt(path, t) ?? at(path, 0);
 }
@@ -880,7 +904,7 @@ export function islandsMap(o: { isl: IslandSummary[]; storms: MapStorm[]; times:
       const b = at(path, i);
       const [x1, y1] = f.P(a.lat, a.lon);
       const [x2, y2] = f.P(b.lat, b.lon);
-      g.append(s('line', { x1, y1, x2, y2, class: `ln-cat ${ptClass(b)}`, 'stroke-width': b.observed ? 2.25 : 1.75, 'stroke-linecap': 'round' }));
+      g.append(s('line', { x1, y1, x2, y2, class: `ln-cat ${ptClass(a)}`, 'stroke-width': b.observed ? 2.25 : 1.75, 'stroke-linecap': 'round' }));
     }
     for (const p of path) {
       const xy = f.P(p.lat, p.lon);
