@@ -422,6 +422,7 @@ function stormRows(d: IslandData): HTMLElement[] {
       const line = (lab: string, code: string | null | undefined, val: string, sub: string) =>
         el('div', { class: 'storm-line' }, el('span', { class: `cat-chip ${catClass(st.agency, code)}` }), el('div', {}, el('div', { class: 'cap' }, lab), el('div', { class: 'val' }, val, ' ', el('span', { class: 'sub' }, sub))));
       const c = st.closest;
+      const pos = st.track ?? { agency: st.agency, baseTime: st.advisory.baseTime };
       const info = el('button', { class: 'info', 'aria-label': 'Storm categories' }, infoIcon());
       info.addEventListener('click', categorySheet);
       return el(
@@ -431,9 +432,15 @@ function stormRows(d: IslandData): HTMLElement[] {
           'div',
           { class: 'grow' },
           el('p', { class: 'label' }, `Cyclone ${stormName(st)}`),
-          line(`Now · ${st.agency}, ${when(st.advisory.baseTime)} · ${st.now.distanceKm} km ${st.now.bearingFromPlace}`, st.now.category?.code, st.now.category?.name ?? '–', st.now.windKmh ? `${st.now.windKmh} km/h` : ''),
-          c && c.t > st.advisory.baseTime + 3 * H ? line(`At closest approach · ${when(c.t)}, ${c.km} km ${c.direction}`, c.category?.code, c.category?.name ?? '–', c.windKmh ? `${c.windKmh} km/h` : '') : null,
-          st.motion ? el('p', { class: 'sub' }, `Moving ${st.motion.toward} at ${st.motion.kmh} km/h. ${st.agency} uses ${st.windAvgMin}-minute winds.`) : null,
+          line(`Now · ${pos.agency} position, ${when(pos.baseTime)} · ${st.now.distanceKm} km ${st.now.bearingFromPlace}`, st.now.category?.code, st.now.category?.name ?? '–', st.now.windKmh ? `${st.now.windKmh} km/h` : ''),
+          c && c.t > pos.baseTime + 3 * H ? line(`At closest approach · ${when(c.t)}, ${c.km} km ${c.direction}`, c.category?.code, c.category?.name ?? '–', c.windKmh ? `${c.windKmh} km/h` : '') : null,
+          el(
+            'p',
+            { class: 'sub' },
+            `${st.motion ? `Moving ${st.motion.toward} at ${st.motion.kmh} km/h. ` : ''}${
+              pos.agency !== st.agency ? `Position from ${pos.agency}’s newer warning; category and wind are ${st.agency}’s (${st.windAvgMin}-minute winds, bulletin ${when(st.advisory.baseTime)}).` : `${st.agency} uses ${st.windAvgMin}-minute winds.`
+            }`,
+          ),
         ),
         info,
       );

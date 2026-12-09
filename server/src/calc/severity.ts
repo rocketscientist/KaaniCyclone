@@ -68,11 +68,13 @@ export const ktToKmh = (kt: number) => kt * KT;
 
 
 /** Index of each point where the category changes from the previous one. */
-export function categoryChanges(agency: Agency, winds: { t: number; kt: number }[]): { t: number; from: Category; to: Category }[] {
+/** `code`, when given, is the category the agency stated for that time, and is used as stated. */
+export function categoryChanges(agency: Agency, winds: { t: number; kt: number; code?: string }[]): { t: number; from: Category; to: Category }[] {
   const out: { t: number; from: Category; to: Category }[] = [];
+  const cat = (w: { kt: number; code?: string }) => (w.code ? scale(agency).find((c) => c.code === w.code) : undefined) ?? categorize(agency, w.kt);
   for (let i = 1; i < winds.length; i++) {
-    const a = categorize(agency, winds[i - 1].kt);
-    const b = categorize(agency, winds[i].kt);
+    const a = cat(winds[i - 1]);
+    const b = cat(winds[i]);
     if (a.code !== b.code) out.push({ t: winds[i].t, from: a, to: b });
   }
   return out;

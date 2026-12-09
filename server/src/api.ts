@@ -18,7 +18,7 @@ import { distanceKm } from './geo.ts';
 import { motion } from './calc/storm.ts';
 import { activeAlerts, likelihoods, mmsIslandView } from './sources/mms.ts';
 import { statedMotion, type Reasoning } from './sources/jtwc.ts';
-import { imdStageNow, imdStages, type Bulletin } from './sources/imd.ts';
+import { imdStageNow, imdStages, imdStatedStages, type Bulletin } from './sources/imd.ts';
 import { createSession, endSession, friendIsland, passphraseOk, sessionValid, SqliteRateStore, FRIEND_TOKEN, SESSION_DAYS } from './auth.ts';
 
 const WEB = fileURLToPath(new URL('../../web/', import.meta.url));
@@ -158,12 +158,14 @@ export function stormsForMap(db: DB, now = nowS()) {
       .map((h) => advs.find(inSlot(h)) ?? others.find(inSlot(h)))
       .filter((a, i, all): a is AdvisoryRow => !!a && all.indexOf(a) === i);
     const earlier = earlierAdvs.map((a) => ({ agency: a.agency, baseTime: a.base_time, points: points(a.id).map((p) => ({ t: p.valid_time, lat: p.lat, lon: p.lon })) }));
+    // IMD's stages as its bulletins state them; a stage worked out from a range's midpoint can differ.
+    const imdSaid = s.basin === 'NIO' ? imdStatedStages(db, s.id) : new Map<number, string>();
     // The leading agency's own observed track, so its winds (IMD 3-minute, JTWC 1-minute) take its own categories.
     const best = (
       db
         .prepare(`SELECT run_time t, lat, lon, vmax_kt kt FROM model_tracks WHERE storm_id = ? AND model = ? AND tau = 0 ORDER BY run_time`)
         .all(s.id, imdLeads ? 'IMD_OBS' : 'BEST') as { t: number; lat: number; lon: number; kt: number | null }[]
-    ).map((b) => ({ t: b.t, lat: b.lat, lon: b.lon, windKmh: kmh(b.kt), category: b.kt === null ? null : categorize(agency, b.kt).code }));
+    ).map((b) => ({ t: b.t, lat: b.lat, lon: b.lon, windKmh: kmh(b.kt), category: (imdLeads ? imdSaid.get(b.t) : undefined) ?? (b.kt === null ? null : categorize(agency, b.kt).code) }));
     const lastSeen = best.length ? best[best.length - 1].t : -Infinity;
     // Forward speed into each point: along the observed track, then on through the forecast beyond it.
     type Fix = { t: number; lat: number; lon: number };
@@ -226,11 +228,18 @@ export function stormsForMap(db: DB, now = nowS()) {
           });
           const obs = (
             db.prepare(`SELECT run_time t, vmax_kt kt FROM model_tracks WHERE storm_id = ? AND model = 'IMD_OBS' AND tau = 0 ORDER BY run_time`).all(s.id) as { t: number; kt: number | null }[]
-          ).map((b) => ({ t: b.t, category: b.kt === null ? null : categorize('IMD', b.kt).code }));
+          ).map((b) => ({ t: b.t, category: imdSaid.get(b.t) ?? (b.kt === null ? null : categorize('IMD', b.kt).code) }));
           const seen = obs.length ? obs[obs.length - 1].t : -Infinity;
           const heads = imdStages(db, s.id).filter((h) => h.seenAt > seen && h.seenAt <= now);
           const peak = fc.reduce<(typeof fc)[number] | null>((m, p) => ((p.windKmh ?? -1) > (m?.windKmh ?? -1) ? p : m), null);
-          return { advisory: { number: imdAdv.number, baseTime: imdAdv.base_time }, scale: categoryScale('IMD'), stages: stagesOf('IMD', obs, heads, fc), now: fc[0] ?? null, peak };
+          return {
+            advisory: { number: imdAdv.number, baseTime: imdAdv.base_time },
+            scale: categoryScale('IMD'),
+            stages: stagesOf('IMD', obs, heads, fc),
+            now: fc[0] ?? null,
+            peak,
+            until: fc.length ? fc[fc.length - 1].t : imdAdv.base_time,
+          };
         })()
       : null;
     const adt = db

@@ -170,7 +170,19 @@ function pathOf(st: MapStorm): Pt[] {
   // The observed track is the leading agency's own (IMD's, or JTWC's best track), on its scale.
   const obs: Pt[] = st.best.filter((b) => b.t < t0).map((b) => ({ t: b.t, lat: b.lat, lon: b.lon, windKmh: b.windKmh, agency, code: b.category, observed: true, speedKmh: b.speedKmh }));
   const fc: Pt[] = st.track.map((p) => ({ t: p.t, lat: p.lat, lon: p.lon, windKmh: p.windKmh, agency, code: p.category, observed: p.tau === 0, speedKmh: p.speedKmh }));
-  return [...obs, ...fc];
+  // While JTWC's newer warning leads, the positions are its own but the names and colours are IMD's, the
+  // official centre for the Maldives, wherever IMD gives a stage for that time; outside that, JTWC's.
+  const imd = st.imd;
+  const imdAt = (t: number) => {
+    if (!imd || t > imd.until) return null;
+    let code: string | null = null;
+    for (const g of imd.stages) if (g.from <= t) code = g.code;
+    return code;
+  };
+  return [...obs, ...fc].map((p) => {
+    const code = imdAt(p.t);
+    return code ? { ...p, agency: 'IMD', code } : p;
+  });
 }
 
 /** The point to draw at "now": IMD's bulletin headline can name a newer stage than its track's last point. */

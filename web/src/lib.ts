@@ -136,6 +136,8 @@ export interface StormView {
   name: string | null;
   agency: 'JTWC' | 'IMD' | 'MFR';
   windAvgMin: number;
+  /** Whose position, distance, closest approach and motion: the newest warning, which can be JTWC's. */
+  track?: { agency: string; baseTime: number };
   advisory: { number: string; baseTime: number };
   formed: number;
   now: { lat: number; lon: number; windKmh: number | null; gustKmh: number | null; category: Category | null; distanceKm: number; bearingFromPlace: string };
@@ -319,6 +321,8 @@ export interface MapStorm {
     stages: MapStorm['stages'];
     now: StormPoint | null;
     peak: StormPoint | null;
+    /** The last time IMD's forecast covers. */
+    until: number;
   } | null;
   /** IMD's current stage from its latest bulletin headline, newer than its track page can be. */
   stageNow?: { category: string; name: string; seenAt: number; source: 'IMD' } | null;

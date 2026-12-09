@@ -9,7 +9,7 @@ import { categorize, categoryChanges, rapidIntensification, scale, ktToKmh, AVER
 import { hourlyTrack, closestApproach, windowsInsideRadius, motion, distanceSeries, type AdvPoint } from './storm.ts';
 import { hazardLevels, levelReason, rainLevels, rainAtHighTide, rainOutlook, pastRain } from './levels.ts';
 import { cellKey, resortPlaces } from '../islands.ts';
-import { imdStageNow } from '../sources/imd.ts';
+import { imdStageNow, imdStatedStages } from '../sources/imd.ts';
 import { activeAlerts, alertsAt, atollForAlerts, levelRank, type ParsedAlert } from '../sources/mms.ts';
 import { trustTiers, type Tier } from './scores.ts';
 
@@ -80,9 +80,12 @@ function arr(a: ArrayLike<number>): (number | null)[] {
 export interface StormView {
   id: string;
   name: string | null;
+  /** Whose names and strengths: the official centre (IMD for the Maldives) whenever it has a forecast. */
   agency: Agency;
   windAvgMin: number;
   advisory: { number: string; baseTime: number };
+  /** Whose position, distance, closest approach and motion: the newest warning, which can be JTWC's. */
+  track: { agency: Agency; baseTime: number };
   /** First best-track fix or analysis: when it formed, as far as the data goes. */
   formed: number;
   now: { lat: number; lon: number; windKmh: number | null; gustKmh: number | null; category: ReturnType<typeof categorize> | null; distanceKm: number; bearingFromPlace: string };
@@ -142,27 +145,48 @@ export function stormViews(db: DB, place: { lat: number; lon: number }, now = no
     // IMD publishes no wind radii, so who is inside the gale area comes from JTWC's latest radii.
     const radiiTrack = agency !== 'JTWC' && jtwc ? hourlyTrack(advisoryPoints(db, jtwc.id)) : track;
     const t0 = pts[0];
-    const gust0 = (db.prepare('SELECT gust_kt FROM advisory_points WHERE advisory_id = ? AND tau = 0').get(latest.id) as { gust_kt: number | null } | undefined)?.gust_kt ?? null;
     const ca = closestApproach(track, place);
-    const caPt = ca ? track.find((p) => p.t === ca.t) : undefined;
-    // Observed strength: analysis points of all advisories from this agency, plus best track.
-    const analyses = mine
-      .map((a) => ({ t: a.base_time, pt: advisoryPoints(db, a.id)[0] }))
-      .filter((x) => x.pt && x.pt.vmaxKt !== null)
-      .sort((a, b) => a.t - b.t);
-    // Each agency's own observed track, so its winds match its averaging: JTWC's best track, IMD's track page.
-    const obsModel = agency === 'JTWC' ? 'BEST' : agency === 'IMD' ? 'IMD_OBS' : '';
-    const best = (db.prepare(`SELECT run_time t, lat, lon, vmax_kt kt FROM model_tracks WHERE storm_id = ? AND model = ? AND tau = 0 ORDER BY run_time`).all(s.id, obsModel) as {
-      t: number;
-      lat: number;
-      lon: number;
-      kt: number | null;
-    }[]).filter((b) => b.kt !== null);
+    // Names and strengths are the official centre's whenever it has a forecast, so they don't flip with
+    // whichever warning came out last; positions and timing above follow the newest one.
+    const namer: Agency = pref ? preferred : agency;
+    const named = namer === agency ? mine : advs.filter((a) => a.agency === namer);
+    const namedLatest = named[0];
+    const namedPts = namer === agency ? pts : advisoryPoints(db, namedLatest.id);
+    const namedTrack = namer === agency ? track : hourlyTrack(namedPts);
+    const caPt = ca ? namedTrack.find((p) => p.t === ca.t) : undefined;
+    // Observed strength (and, from the leading agency, observed positions): analysis points of its
+    // advisories, plus its own observed track, so winds match its averaging: JTWC's best track, IMD's page.
+    const analysesOf = (list: typeof advs) =>
+      list
+        .map((a) => ({ t: a.base_time, pt: advisoryPoints(db, a.id)[0] }))
+        .filter((x) => x.pt && x.pt.vmaxKt !== null)
+        .sort((a, b) => a.t - b.t);
+    const observedOf = (ag: Agency) =>
+      (db.prepare(`SELECT run_time t, lat, lon, vmax_kt kt FROM model_tracks WHERE storm_id = ? AND model = ? AND tau = 0 ORDER BY run_time`).all(s.id, ag === 'JTWC' ? 'BEST' : ag === 'IMD' ? 'IMD_OBS' : '') as {
+        t: number;
+        lat: number;
+        lon: number;
+        kt: number | null;
+      }[]).filter((b) => b.kt !== null);
+    const analyses = analysesOf(mine);
+    const best = observedOf(agency);
+    const namedAnalyses = namer === agency ? analyses : analysesOf(named);
+    const namedBest = namer === agency ? best : observedOf(namer);
     const obsWinds = new Map<number, number>();
-    for (const b of best) obsWinds.set(b.t, b.kt!);
-    for (const a of analyses) obsWinds.set(a.t, a.pt.vmaxKt!);
-    const obsList = [...obsWinds.entries()].sort((a, b) => a[0] - b[0]).map(([t, kt]) => ({ t, kt }));
-    const fcList = pts.filter((p) => p.tau > 0 && p.vmaxKt !== null).map((p) => ({ t: p.validTime, kt: p.vmaxKt! }));
+    for (const b of namedBest) obsWinds.set(b.t, b.kt!);
+    for (const a of namedAnalyses) obsWinds.set(a.t, a.pt.vmaxKt!);
+    // IMD's stages as its bulletins state them, where they cover the time; otherwise from the wind.
+    const stated = namer === 'IMD' ? imdStatedStages(db, s.id) : new Map<number, string>();
+    const obsList = [...obsWinds.entries()].sort((a, b) => a[0] - b[0]).map(([t, kt]) => ({ t, kt, code: stated.get(t) }));
+    // Strength now: the naming agency's latest analysis point (its own averaging), gust likewise.
+    const n0 = namedPts[0];
+    const gust0 = (db.prepare('SELECT gust_kt FROM advisory_points WHERE advisory_id = ? AND tau = 0').get(namedLatest.id) as { gust_kt: number | null } | undefined)?.gust_kt ?? null;
+    const fcList = namedPts.filter((p) => p.tau > 0 && p.vmaxKt !== null).map((p) => ({ t: p.validTime, kt: p.vmaxKt!, code: stated.get(p.validTime) }));
+    // The stage in force at a time: the last stated or worked-out one at or before it, on the naming scale.
+    const stageAt = (t: number) => {
+      const p = [...obsList, ...fcList].filter((x) => x.t <= t).pop();
+      return p ? ((p.code ? scale(namer).find((c) => c.code === p.code) : undefined) ?? categorize(namer, p.kt)) : null;
+    };
     const satellite = (
       db.prepare(`SELECT run_time t, vmax_kt kt FROM model_tracks WHERE storm_id = ? AND model = 'ADT' AND run_time > ? AND vmax_kt IS NOT NULL ORDER BY run_time`).all(s.id, now - 3 * 86400) as {
         t: number;
@@ -173,12 +197,12 @@ export function stormViews(db: DB, place: { lat: number; lon: number }, now = no
       ...obsList.map((x) => ({ t: x.t, kmh: ktToKmh(x.kt), kind: 'observed' as const })),
       ...fcList.map((x) => ({ t: x.t, kmh: ktToKmh(x.kt), kind: 'forecast' as const })),
     ];
-    const changes = categoryChanges(agency, [...obsList, ...fcList]).map((c) => ({
+    const changes = categoryChanges(namer, [...obsList, ...fcList]).map((c) => ({
       t: c.t,
       from: c.from.name,
       to: c.to.name,
       toCode: c.to.code,
-      kind: c.t <= latest.base_time ? ('observed' as const) : ('forecast' as const),
+      kind: c.t <= namedLatest.base_time ? ('observed' as const) : ('forecast' as const),
     }));
     // Forward speed: between successive observed fixes (best track and analyses), then along the forecast.
     const fixes = new Map<number, { t: number; lat: number; lon: number }>();
@@ -203,17 +227,18 @@ export function stormViews(db: DB, place: { lat: number; lon: number }, now = no
     out.push({
       id: s.id,
       name: s.name,
-      agency,
-      windAvgMin: AVERAGING_MIN[agency],
-      advisory: { number: latest.number, baseTime: latest.base_time },
+      agency: namer,
+      windAvgMin: AVERAGING_MIN[namer],
+      advisory: { number: namedLatest.number, baseTime: namedLatest.base_time },
+      track: { agency, baseTime: latest.base_time },
       formed: Math.min(s.first_seen, best[0]?.t ?? Infinity, analyses[0]?.t ?? Infinity),
       now: {
         lat: t0.lat,
         lon: t0.lon,
-        windKmh: t0.vmaxKt !== null ? Math.round(ktToKmh(t0.vmaxKt)) : null,
+        windKmh: n0?.vmaxKt != null ? Math.round(ktToKmh(n0.vmaxKt)) : null,
         gustKmh: gust0 !== null ? Math.round(ktToKmh(gust0)) : null,
         // IMD's bulletin headline can name a newer stage than its track's last point.
-        category: (agency === 'IMD' ? scale(agency).find((c) => c.code === imdStageNow(db, s.id)?.category) : undefined) ?? (t0.vmaxKt !== null ? categorize(agency, t0.vmaxKt) : null),
+        category: (namer === 'IMD' ? scale(namer).find((c) => c.code === imdStageNow(db, s.id)?.category) : undefined) ?? (n0?.vmaxKt != null ? categorize(namer, n0.vmaxKt) : null),
         distanceKm: Math.round(distanceKm(place, t0)),
         bearingFromPlace: compass16(bearingDeg(place, t0)),
       },
@@ -223,7 +248,7 @@ export function stormViews(db: DB, place: { lat: number; lon: number }, now = no
             t: ca.t,
             km: Math.round(ca.km),
             direction: compass16(ca.bearingFromPlace),
-            category: caPt?.vmaxKt != null ? categorize(agency, caPt.vmaxKt) : null,
+            category: stageAt(ca.t) ?? (caPt?.vmaxKt != null ? categorize(namer, caPt.vmaxKt) : null),
             windKmh: caPt?.vmaxKt != null ? Math.round(ktToKmh(caPt.vmaxKt)) : null,
           }
         : null,
@@ -232,7 +257,7 @@ export function stormViews(db: DB, place: { lat: number; lon: number }, now = no
         '50': windowsInsideRadius(radiiTrack, place, '50'),
         '64': windowsInsideRadius(radiiTrack, place, '64'),
       },
-      scale: scale(agency).map((c) => ({ code: c.code, name: c.name, minKmh: Math.round(ktToKmh(c.minKt)) })),
+      scale: scale(namer).map((c) => ({ code: c.code, name: c.name, minKmh: Math.round(ktToKmh(c.minKt)) })),
       strength,
       satellite,
       categoryChanges: changes,

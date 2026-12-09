@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openMemoryDb } from '../src/db.ts';
 import { stormViews } from '../src/calc/island.ts';
-import { bearingDeg, compass16 } from '../src/geo.ts';
+import { bearingDeg, compass16, distanceKm } from '../src/geo.ts';
 
 test('storm "now" direction is the bearing to the current centre, not to closest approach', () => {
   const db = openMemoryDb();
@@ -161,4 +161,67 @@ test('storm map: when JTWC’s newer warning leads, IMD’s own stages and forec
     ],
   );
   assert.equal(s?.imd?.peak?.category, 'SCS');
+  // Where IMD's forecast ends: past it, the maps fall back to JTWC's own categories.
+  assert.equal(s?.imd?.until, t0 - 3 * 3600 + 2 * 86400);
+});
+
+test('island storm view: when JTWC’s warning is newer, position comes from it but names and strengths stay IMD’s', () => {
+  const db = openMemoryDb();
+  const t0 = Date.UTC(2026, 11, 9, 18) / 1000;
+  const male = { lat: 4.17, lon: 73.51 };
+  db.prepare(`INSERT INTO storms (id, name, basin, first_seen, last_seen) VALUES ('IO062026', 'KAANI', 'NIO', ?, ?)`).run(t0 - 86400, t0);
+  const ins = db.prepare('INSERT INTO advisory_points (advisory_id, tau, valid_time, lat, lon, vmax_kt, radii) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  const adv = (agency: string, base: number, avg: number) =>
+    Number(db.prepare(`INSERT INTO advisories (agency, storm_id, number, base_time, fetched_at, wind_avg_min, raw) VALUES (?, 'IO062026', ?, ?, ?, ?, '')`).run(agency, `${agency}1`, base, base, avg).lastInsertRowid);
+  // IMD, 3 h older: a Severe Cyclonic Storm (52 kt, 3-minute) passing south of Malé.
+  const imd = adv('IMD', t0 - 3 * 3600, 3);
+  ins.run(imd, 0, t0 - 3 * 3600, 1.5, 78.5, 52, '{}');
+  ins.run(imd, 36, t0 + 33 * 3600, 1.7, 73.6, 55, '{}');
+  ins.run(imd, 72, t0 + 69 * 3600, 1.9, 69.0, 40, '{}');
+  // JTWC, newer: 55 kt (1-minute) is a Tropical Storm on its scale.
+  const jt = adv('JTWC', t0, 1);
+  ins.run(jt, 0, t0, 1.4, 78.1, 55, '{}');
+  ins.run(jt, 36, t0 + 36 * 3600, 1.6, 73.5, 60, '{}');
+  ins.run(jt, 72, t0 + 72 * 3600, 1.8, 69.0, 50, '{}');
+
+  const [v] = stormViews(db, male, t0);
+  assert.ok(v);
+  assert.equal(v.agency, 'IMD');
+  assert.deepEqual(v.track, { agency: 'JTWC', baseTime: t0 });
+  assert.equal(v.now.category?.code, 'SCS');
+  assert.equal(v.now.distanceKm, Math.round(distanceKm(male, { lat: 1.4, lon: 78.1 })), 'distance from the newest position');
+  assert.equal(v.closest?.category?.code, 'SCS', 'IMD’s category at the time of closest approach');
+  assert.equal(v.scale[0]?.code, 'LOW');
+  assert.ok(v.categoryChanges.every((c) => ['D', 'DD', 'CS', 'SCS', 'VSCS', 'ESCS', 'SUCS', 'LOW'].includes(c.toCode)));
+});
+
+test('IMD stages are the ones its bulletins state, not worked out from the midpoint of a stated range', () => {
+  const db = openMemoryDb();
+  const t0 = Date.UTC(2026, 11, 9, 12) / 1000;
+  const male = { lat: 4.17, lon: 73.51 };
+  db.prepare(`INSERT INTO storms (id, name, basin, first_seen, last_seen) VALUES ('IO062026', 'KAANI', 'NIO', ?, ?)`).run(t0 - 86400, t0);
+  const ins = db.prepare('INSERT INTO advisory_points (advisory_id, tau, valid_time, lat, lon, vmax_kt, radii) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  const kt = (kmh: number) => kmh / 1.852;
+  // IMD's bulletins: Cyclonic Storm at 85–95 km/h (the 90 km/h midpoint is over the 89 km/h line),
+  // then 3 h later a Severe Cyclonic Storm at 90–100 km/h.
+  const bulletin = (n: number, base: number, cat: string, lo: number, hi: number) => {
+    const id = Number(
+      db.prepare(`INSERT INTO advisories (agency, storm_id, number, base_time, issued_at, fetched_at, wind_avg_min, raw) VALUES ('IMD', 'IO062026', ?, ?, ?, ?, 3, '')`).run(`NB${n}`, base, base + 7200, base).lastInsertRowid,
+    );
+    const fc = { t: base + 86400, lat: 1.7, lon: 74, minKmh: hi, maxKmh: hi + 10, gustKmh: hi + 20, category: 'SCS' };
+    const points = [{ t: base, lat: 1.5, lon: 78, minKmh: lo, maxKmh: hi, gustKmh: hi + 10, category: cat }, fc];
+    for (const [i, p] of points.entries()) ins.run(id, i * 24, p.t, p.lat, p.lon, kt((p.minKmh + p.maxKmh) / 2), '{}');
+    const parsed = { number: String(n), issuedAt: base + 7200, name: 'KAANI', category: cat, baseTime: base, position: null, motion: null, points, surge: null };
+    db.prepare(`INSERT INTO imd_bulletins (url, advisory_id, storm_id, number, issued_at, parsed, text, fetched_at) VALUES (?, ?, 'IO062026', ?, ?, ?, '', ?)`).run(`u${n}`, id, String(n), base + 7200, JSON.stringify(parsed), base);
+    db.prepare(`INSERT INTO model_tracks (storm_id, model, run_time, tau, lat, lon, vmax_kt, source, fetched_at) VALUES ('IO062026', 'IMD_OBS', ?, 0, 1.5, 78, ?, 'imd', ?)`).run(base, kt((lo + hi) / 2), base);
+  };
+  bulletin(16, t0 - 3 * 3600, 'CS', 85, 95);
+  bulletin(17, t0, 'SCS', 90, 100);
+
+  const [v] = stormViews(db, male, t0);
+  assert.ok(v);
+  const became = v.categoryChanges.find((c) => c.toCode === 'SCS');
+  assert.equal(became?.t, t0, 'Severe Cyclonic Storm from bulletin No. 17, not No. 16');
+  const [m] = stormsForMap(db, t0);
+  assert.equal(m?.stages.find((g) => g.code === 'SCS')?.from, t0);
 });

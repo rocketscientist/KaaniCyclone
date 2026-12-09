@@ -434,6 +434,23 @@ export function imdStages(db: DB, stormId: string): { category: string; name: st
   }));
 }
 
+/**
+ * The stage IMD's bulletins state for each time they cover: every bulletin's own analysis (its first
+ * point), then the latest bulletin's forecast points. IMD gives winds as ranges; a stage worked out from
+ * a range's midpoint can cross a line IMD did not (85–95 km/h is a Cyclonic Storm, not a Severe one).
+ */
+export function imdStatedStages(db: DB, stormId: string): Map<number, string> {
+  const rows = db.prepare('SELECT parsed FROM imd_bulletins WHERE storm_id = ? ORDER BY issued_at IS NULL, issued_at').all(stormId) as { parsed: string }[];
+  const out = new Map<number, string>();
+  for (const r of rows) {
+    const first = (JSON.parse(r.parsed) as Bulletin).points[0];
+    if (first?.category) out.set(first.t, first.category);
+  }
+  const latest = rows.length ? (JSON.parse(rows[rows.length - 1].parsed) as Bulletin) : null;
+  for (const p of latest?.points ?? []) if (p.category) out.set(p.t, p.category);
+  return out;
+}
+
 /** A storm's stage in IMD's latest bulletin headline, and when we first saw it there; null if none. */
 export function imdStageNow(db: DB, stormId: string, now = nowS()) {
   const all = imdStages(db, stormId).filter((h) => h.seenAt <= now);
