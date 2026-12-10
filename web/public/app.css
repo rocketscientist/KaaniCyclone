@@ -30,6 +30,9 @@ p { margin: 0; }
 button { font: inherit; color: inherit; }
 .sub { font-size: 13px; color: var(--ink2); }
 .empty { color: var(--ink3); padding: 16px 0; }
+/* Outside #app, so a redraw never removes it. */
+.credit { padding: 0 16px max(24px, env(safe-area-inset-bottom)); text-align: center; font-size: 12px; color: var(--ink3); }
+.credit a { color: inherit; }
 
 .page { max-width: 760px; margin: 0 auto; padding: 4px 16px 40px; display: flex; flex-direction: column; gap: 18px; }
 @media (min-width: 900px) { .page { padding: 8px 32px 48px; } .page.home { max-width: 1200px; } }
