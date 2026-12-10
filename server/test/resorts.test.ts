@@ -86,12 +86,12 @@ test('a resort’s level comes from its forecast location, and storm distances f
   assert.equal(v.storms[0]?.now.bearingFromPlace, 'E');
 });
 
-test('resorts overview: one row per resort and airport, with kind, codes and forecast distance', () => {
+test('resorts overview: one row per resort and airport, with kind, codes and forecast distance', async () => {
   const db = openMemoryDb();
   loadIslands(db);
   loadResorts(db);
   const t0 = Date.UTC(2026, 11, 10, 0) / 1000;
-  const o = buildResortOverview(db, t0);
+  const o = await buildResortOverview(db, t0);
   assert.ok(o);
   assert.equal(o.islands.length, RESORTS.length);
   const vrmm = o.islands.find((r) => r.icao === 'VRMM');

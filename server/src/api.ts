@@ -498,8 +498,9 @@ export function startServer(db: DB): { server: Server; close: () => void } {
   });
 
   // Static files: fixed folders only, never a path built from the request beyond express.static's own checks.
-  // Five minutes: browsers and Cloudflare reuse the JS and CSS, and a deploy reaches everyone within that.
-  const staticOpts = { index: false, dotfiles: 'deny' as const, fallthrough: true, maxAge: 5 * 60_000 };
+  // Ten minutes: browsers and Cloudflare reuse the JS and CSS (Cloudflare had to ask this server for
+  // every file, waiting out any slow moment), and a deploy still reaches everyone within that.
+  const staticOpts = { index: false, dotfiles: 'deny' as const, fallthrough: true, maxAge: 10 * 60_000 };
   app.use('/assets', express.static(`${WEB}public`, staticOpts));
   app.use('/assets', express.static(`${WEB}dist`, staticOpts));
   app.get('/f/:token', (req, res) => {

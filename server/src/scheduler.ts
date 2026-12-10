@@ -150,7 +150,7 @@ export const JOBS: Job[] = [
   { name: 'model-tracks', everyMin: 60, run: (db) => syncDecks(db, activeStormIds(db)) },
   { name: 'scores', everyMin: 30, run: (db) => Promise.resolve(computeScores(db)) },
   // Also rebuilt after any job that stores data; this keeps "now" moving when nothing arrives.
-  { name: 'overview', everyMin: 10, run: (db) => Promise.resolve(computeOverview(db)) },
+  { name: 'overview', everyMin: 10, run: (db) => refreshOverview(db) },
   { name: 'backfill', everyMin: 60, run: (db) => runBackfill(db) },
   {
     name: 'cleanup',
@@ -180,6 +180,29 @@ export function release(db: DB, name: string, owner: string, nextAt: number) {
   db.prepare('UPDATE jobs SET next_at = ?, lease_owner = NULL, lease_until = NULL WHERE name = ? AND lease_owner = ?').run(nextAt, name, owner);
 }
 
+// One overview rebuild at a time in this process. Jobs that store data while one runs share a
+// single rebuild after it, rather than each starting their own. Only saves work: the store itself
+// keeps the newest overview when instances overlap.
+let rebuilding: Promise<number> | null = null;
+let again = false;
+function refreshOverview(db: DB): Promise<number> {
+  if (rebuilding) {
+    again = true;
+    return rebuilding;
+  }
+  rebuilding = (async () => {
+    let n = 0;
+    do {
+      again = false;
+      n = await computeOverview(db);
+    } while (again);
+    return n;
+  })().finally(() => {
+    rebuilding = null;
+  });
+  return rebuilding;
+}
+
 async function runJob(db: DB, job: Job): Promise<void> {
   const owner = config.instanceId;
   if (!claim(db, job.name, owner)) return;
@@ -189,7 +212,7 @@ async function runJob(db: DB, job: Job): Promise<void> {
     const items = await job.run(db);
     db.prepare('UPDATE ingest_log SET finished_at = ?, ok = 1, items = ? WHERE id = ?').run(nowS(), items, logId);
     if (items > 0) {
-      if (job.name !== 'overview') computeOverview(db);
+      if (job.name !== 'overview') await refreshOverview(db);
       bumpDataVersion(db);
     }
   } catch (e) {

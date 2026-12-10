@@ -1,7 +1,8 @@
 // All-islands summary for the islands × time chart, map and lists. Too slow to build per
 // request (every island's view), so the scheduler stores it and requests read the stored copy.
+import { setImmediate as yieldToRequests } from 'node:timers/promises';
 import type { DB } from '../db.ts';
-import { kvGet, kvSet } from '../db.ts';
+import { kvGet } from '../db.ts';
 import { nowS } from '../time.ts';
 import { resortPlaces } from '../islands.ts';
 import { islandView, type Island } from './island.ts';
@@ -46,15 +47,15 @@ export interface Overview<Row extends IslandSummary = IslandSummary> {
   islands: Row[];
 }
 
-export function buildOverview(db: DB, now = nowS()): Overview | null {
+export function buildOverview(db: DB, now = nowS()): Promise<Overview | null> {
   const ids = (db.prepare('SELECT id FROM islands ORDER BY id').all() as { id: string }[]).map((r) => r.id);
   return summarize(db, ids, now);
 }
 
 /** The same summary for resorts and airports, each read at its own position and forecast location. */
-export function buildResortOverview(db: DB, now = nowS()): Overview<ResortSummary> | null {
+export async function buildResortOverview(db: DB, now = nowS()): Promise<Overview<ResortSummary> | null> {
   const places = resortPlaces(db);
-  const o = summarize(db, places, now);
+  const o = await summarize(db, places, now);
   if (!o) return null;
   const byId = new Map(places.map((p) => [p.id, p]));
   return {
@@ -66,11 +67,16 @@ export function buildResortOverview(db: DB, now = nowS()): Overview<ResortSummar
   };
 }
 
-function summarize(db: DB, places: (string | Island)[], now: number): Overview | null {
+/**
+ * Every place's view, one at a time. Requests are answered between places: built in one go it
+ * froze the site for 16 s on the server (3.7 s on a fast laptop), several times an hour in storm mode.
+ */
+async function summarize(db: DB, places: (string | Island)[], now: number): Promise<Overview | null> {
   const islands: IslandSummary[] = [];
   let times: number[] = [];
   let latestRun = 0;
   for (const place of places) {
+    await yieldToRequests();
     const v = islandView(db, place, now);
     if (!v) continue;
     times = v.times;
@@ -112,11 +118,19 @@ function summarize(db: DB, places: (string | Island)[], now: number): Overview |
   return { generatedAt: now, latestRun, times, islands };
 }
 
-export function computeOverview(db: DB, now = nowS()): number {
-  const o = buildOverview(db, now);
-  if (o) kvSet(db, 'overview', JSON.stringify(o));
-  const r = buildResortOverview(db, now);
-  if (r) kvSet(db, 'overview-resorts', JSON.stringify(r));
+/** Stores it unless a rebuild that started later has already stored its own: rebuilds now overlap. */
+function storeIfNewer(db: DB, key: string, o: Overview) {
+  db.prepare(
+    `INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v
+     WHERE json_extract(kv.v, '$.generatedAt') IS NULL OR json_extract(kv.v, '$.generatedAt') <= json_extract(excluded.v, '$.generatedAt')`,
+  ).run(key, JSON.stringify(o));
+}
+
+export async function computeOverview(db: DB, now = nowS()): Promise<number> {
+  const o = await buildOverview(db, now);
+  if (o) storeIfNewer(db, 'overview', o);
+  const r = await buildResortOverview(db, now);
+  if (r) storeIfNewer(db, 'overview-resorts', r);
   return (o ? o.islands.length : 0) + (r ? r.islands.length : 0);
 }
 
