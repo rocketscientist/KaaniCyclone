@@ -15,11 +15,11 @@ let version = 0;
 let render: () => Promise<void> = async () => {};
 const prefs = { allSources: false, rows: 'severe' as 'severe' | 'changed' | 'all', kind: 'all' as 'all' | 'resort' | 'airport', showAll: false, mapHour: -1, satellite: false };
 
-// Light or dark: the device's by default, or fixed by the switch and remembered on this device.
+// Dark by default; the switch picks light, dark or the device's own, remembered on this device.
 type Theme = 'auto' | 'light' | 'dark';
 const THEMES: [Theme, string][] = [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']];
 const saved = localStorage.getItem('theme');
-let theme: Theme = saved === 'light' || saved === 'dark' ? saved : 'auto';
+let theme: Theme = saved === 'light' || saved === 'auto' ? saved : 'dark';
 function applyTheme() {
   document.documentElement.classList.toggle('light', theme === 'light');
   document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -33,8 +33,7 @@ function themeRow(): HTMLElement {
         const b = el('button', { 'aria-pressed': t === theme ? 'true' : 'false', title: t === 'auto' ? 'Follows this device' : false }, lab);
         b.addEventListener('click', () => {
           theme = t;
-          if (t === 'auto') localStorage.removeItem('theme');
-          else localStorage.setItem('theme', t);
+          localStorage.setItem('theme', t);
           applyTheme();
           draw();
         });
