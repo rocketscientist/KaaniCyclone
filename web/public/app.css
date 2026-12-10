@@ -1,31 +1,20 @@
-/* Tokens from the design handoff. Light by default; dark follows the system. */
+/* Tokens from the design handoff as light-dark(light, dark): the colour scheme, the device's or the switch's, picks one. */
 :root {
-  --bg: #FFFFFF; --bg2: #F3F4F6; --ink: #0F1115; --ink2: #4F5762; --ink3: #666D77;
-  --hair: rgba(15,17,21,0.10); --grid: rgba(15,17,21,0.07); --thr: rgba(15,17,21,0.32);
-  --fc: #3A6890; --obs: #0F1115; --exc: #C8136F; --tide: #7A8693; --tint: #2F6FB0;
-  --surface: rgba(243,244,246,0.86); --night: rgba(15,17,21,0.16); --sea: #E9EEF3; --grey: #8A919B;
-  --m1: #1F8A7E; --m2: #A86A12; --m3: #6E55C2; --m4: #4F5762; --m5: #B0466B; --m6: #2B7A3D;
-  --lv0: #C9CDD3; --lv1: #BCD7F2; --lv2: #9A80E0; --lv3: #C8136F; --lv4: #3E0A24;
-  --lvt0: #0F1115; --lvt1: #0F1115; --lvt2: #0F1115; --lvt3: #FFFFFF; --lvt4: #FFFFFF;
-  --cat-d: #8A9BAA; --cat-dd: #1E9A8C; --cat-cs: #CC9A00; --cat-scs: #EA7316; --cat-vscs: #D2321E; --cat-escs: #8C1630; --cat-sucs: #4A1450;
+  --bg: light-dark(#FFFFFF, #0A0B0D); --bg2: light-dark(#F3F4F6, #17191D); --ink: light-dark(#0F1115, #F3F4F6); --ink2: light-dark(#4F5762, #AEB4BE); --ink3: light-dark(#666D77, #959CA7);
+  --hair: light-dark(rgba(15,17,21,0.10), rgba(255,255,255,0.11)); --grid: light-dark(rgba(15,17,21,0.07), rgba(255,255,255,0.07)); --thr: light-dark(rgba(15,17,21,0.32), rgba(255,255,255,0.34));
+  --fc: light-dark(#3A6890, #8DB7DF); --obs: light-dark(#0F1115, #F3F4F6); --exc: light-dark(#C8136F, #E0368A); --tide: light-dark(#7A8693, #9AA5B1); --tint: light-dark(#2F6FB0, #7FB2EA);
+  --surface: light-dark(rgba(243,244,246,0.86), rgba(255,255,255,0.07)); --night: light-dark(rgba(15,17,21,0.16), rgba(255,255,255,0.16)); --sea: light-dark(#E9EEF3, #101826); --grey: #8A919B;
+  --m1: light-dark(#1F8A7E, #4CC2B2); --m2: light-dark(#A86A12, #E0A548); --m3: light-dark(#6E55C2, #A792F2); --m4: light-dark(#4F5762, #AEB4BE); --m5: light-dark(#B0466B, #E57FA3); --m6: light-dark(#2B7A3D, #6CC27F);
+  --lv0: light-dark(#C9CDD3, #3A3F46); --lv1: light-dark(#BCD7F2, #B4CFEE); --lv2: light-dark(#9A80E0, #9C86E6); --lv3: light-dark(#C8136F, #E0368A); --lv4: light-dark(#3E0A24, #8E0B45);
+  --lvt0: light-dark(#0F1115, #F3F4F6); --lvt1: light-dark(#0F1115, #0A0B0D); --lvt2: light-dark(#0F1115, #0A0B0D); --lvt3: light-dark(#FFFFFF, #0A0B0D); --lvt4: #FFFFFF;
+  --cat-d: light-dark(#8A9BAA, #8E9BA8); --cat-dd: light-dark(#1E9A8C, #3CC2B4); --cat-cs: light-dark(#CC9A00, #F2C744); --cat-scs: light-dark(#EA7316, #FF9A3D); --cat-vscs: light-dark(#D2321E, #FF5A4A); --cat-escs: light-dark(#8C1630, #E0607A); --cat-sucs: light-dark(#4A1450, #C08BE6);
   --mms-white: #FFFFFF; --mms-yellow: #F6C915; --mms-orange: #F28C1B; --mms-red: #D42B20;
-  --shadow: 0 1px 2px rgba(15,17,21,0.06), 0 8px 24px rgba(15,17,21,0.06);
+  --shadow: 0 1px 2px light-dark(rgba(15,17,21,0.06), rgba(0,0,0,0.4)), 0 8px 24px light-dark(rgba(15,17,21,0.06), rgba(0,0,0,0.35));
   color-scheme: light dark;
 }
-@media (prefers-color-scheme: dark) {
-  body:not(.light) {
-    --bg: #0A0B0D; --bg2: #17191D; --ink: #F3F4F6; --ink2: #AEB4BE; --ink3: #959CA7;
-    --hair: rgba(255,255,255,0.11); --grid: rgba(255,255,255,0.07); --thr: rgba(255,255,255,0.34);
-    --fc: #8DB7DF; --obs: #F3F4F6; --exc: #E0368A; --tide: #9AA5B1; --tint: #7FB2EA;
-    --surface: rgba(255,255,255,0.07); --night: rgba(255,255,255,0.16); --sea: #101826;
-    --m1: #4CC2B2; --m2: #E0A548; --m3: #A792F2; --m4: #AEB4BE; --m5: #E57FA3; --m6: #6CC27F;
-    --lv0: #3A3F46; --lv1: #B4CFEE; --lv2: #9C86E6; --lv3: #E0368A; --lv4: #8E0B45;
-    --lvt0: #F3F4F6; --lvt1: #0A0B0D; --lvt2: #0A0B0D; --lvt3: #0A0B0D; --lvt4: #FFFFFF;
-    --cat-d: #8E9BA8; --cat-dd: #3CC2B4; --cat-cs: #F2C744; --cat-scs: #FF9A3D; --cat-vscs: #FF5A4A; --cat-escs: #E0607A; --cat-sucs: #C08BE6;
-    --shadow: 0 1px 2px rgba(0,0,0,0.4), 0 8px 24px rgba(0,0,0,0.35);
-  }
-}
-body.light { color-scheme: light; }
+/* The theme switch: auto follows the device; these fix it. The friend page is always light. */
+:root.light, body.light { color-scheme: light; }
+:root.dark { color-scheme: dark; }
 
 * { box-sizing: border-box; }
 body {
@@ -104,6 +93,9 @@ button { font: inherit; color: inherit; }
 .segmented { display: flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--bg2); }
 .segmented button { flex: 1; height: 32px; border: 0; border-radius: 7px; font-size: 13px; font-weight: 500; color: var(--ink2); background: transparent; cursor: pointer; }
 .segmented button[aria-pressed="true"] { font-weight: 600; color: var(--ink); background: var(--bg); box-shadow: var(--shadow); }
+.theme-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 28px; padding-top: 16px; border-top: 0.5px solid var(--hair); }
+.theme-row .cap { font-size: 13px; color: var(--ink2); }
+.theme-row .segmented { width: 200px; }
 /* Page tabs (All islands | Resorts & airports): links styled as the segmented control. */
 .tabs { max-width: 420px; }
 .tabs a { flex: 1; display: flex; align-items: center; justify-content: center; height: 32px; border-radius: 7px; font-size: 13px; font-weight: 500; color: var(--ink2); text-decoration: none; }
@@ -293,13 +285,12 @@ svg text { font-family: inherit; }
 
 /* ---- matrix (matrix.ts) ---- */
 /* Level 0 is "no threshold exceeded": pale green, not grey (design tokens). */
-:root { --lv0: #CDEBD5; }
-@media (prefers-color-scheme: dark) { body:not(.light) { --lv0: #1F3D2B; } }
+:root { --lv0: light-dark(#CDEBD5, #1F3D2B); }
 .mx { font-variant-numeric: tabular-nums; }
 .mx-bg { fill: transparent; } .mx-bg.even { fill: var(--grid); fill-opacity: 0.5; }
 .mx-row:hover .mx-bg { fill: var(--hair); fill-opacity: 1; }
 .mx-c0 { fill-opacity: 0.7; }
-@media (prefers-color-scheme: dark) { body:not(.light) .mx-c4 { stroke: var(--ink); stroke-opacity: 0.45; stroke-width: 0.75; } }
+.mx-c4 { stroke: light-dark(transparent, var(--ink)); stroke-opacity: 0.45; stroke-width: 0.75; }
 .s-lv1 { stroke: var(--lv1); } .s-lv2 { stroke: var(--lv2); } .s-lv3 { stroke: var(--lv3); } .s-lv4 { stroke: var(--lv4); }
 .t-lvt0 { fill: var(--lvt0); } .t-lvt1 { fill: var(--lvt1); } .t-lvt2 { fill: var(--lvt2); } .t-lvt3 { fill: var(--lvt3); } .t-lvt4 { fill: var(--lvt4); }
 /* Changes against the earlier forecast read as worse (magenta) or eased (blue). */
@@ -316,28 +307,19 @@ svg text { font-family: inherit; }
 /* Cartographic, not illustrative: hairlines, light tints, small marks, text on a halo instead of boxes. */
 .map { border-radius: 12px; max-width: 100%; height: auto; }
 .map .sea-shallow { stop-color: var(--sea); }
-.map .sea-deep { stop-color: color-mix(in srgb, var(--sea) 90%, var(--fc)); }
+.map .sea-deep { stop-color: light-dark(color-mix(in srgb, var(--sea) 90%, var(--fc)), color-mix(in srgb, var(--sea) 55%, var(--bg))); }
 .map .ln.grid { stroke-width: 0.6; } .map .ln.grid.eq { stroke: var(--hair); stroke-width: 0.8; }
 .mhalo { stroke: var(--sea); stroke-width: 3.5; stroke-opacity: 0.9; stroke-linejoin: round; paint-order: stroke; }
 .mstroke { stroke: var(--sea); }
-.coast { fill: var(--bg2); stroke: var(--ink3); stroke-opacity: 0.35; stroke-width: 0.5; }
+.coast { fill: light-dark(var(--bg2), color-mix(in srgb, var(--bg2) 92%, var(--ink))); stroke: var(--ink3); stroke-opacity: 0.35; stroke-width: 0.5; }
 /* Atolls as reef rings round a pale lagoon; the highest impact level among their islands only tints them. */
-.ab { fill: color-mix(in srgb, var(--sea) 85%, var(--bg)); stroke-width: 0.75; }
+.ab { fill: light-dark(color-mix(in srgb, var(--sea) 85%, var(--bg)), color-mix(in srgb, var(--sea) 85%, var(--ink))); stroke-width: 0.75; }
 .ab-lv0 { fill-opacity: 0.45; stroke: var(--ink3); stroke-opacity: 0.45; }
-.ab-lv1 { fill: color-mix(in srgb, var(--lv1) 30%, var(--sea)); stroke: color-mix(in srgb, var(--lv1) 60%, var(--fc)); }
-.ab-lv2 { fill: color-mix(in srgb, var(--lv2) 16%, var(--sea)); stroke: var(--lv2); }
-.ab-lv3 { fill: color-mix(in srgb, var(--lv3) 12%, var(--sea)); stroke: var(--lv3); }
+.ab-lv1 { fill: light-dark(color-mix(in srgb, var(--lv1) 30%, var(--sea)), color-mix(in srgb, var(--lv1) 14%, var(--sea))); stroke: light-dark(color-mix(in srgb, var(--lv1) 60%, var(--fc)), var(--lv1)); }
+.ab-lv2 { fill: light-dark(color-mix(in srgb, var(--lv2) 16%, var(--sea)), color-mix(in srgb, var(--lv2) 18%, var(--sea))); stroke: var(--lv2); }
+.ab-lv3 { fill: light-dark(color-mix(in srgb, var(--lv3) 12%, var(--sea)), color-mix(in srgb, var(--lv3) 16%, var(--sea))); stroke: var(--lv3); }
 /* Level 4's colour is near-black: tinted with it the reef would read grey, so it takes a deeper magenta wash and a darker, firmer rim. */
-.ab-lv4 { fill: color-mix(in srgb, var(--lv3) 24%, var(--sea)); stroke: var(--lv4); stroke-width: 1; }
-@media (prefers-color-scheme: dark) {
-  body:not(.light) .map .sea-deep { stop-color: color-mix(in srgb, var(--sea) 55%, var(--bg)); }
-  body:not(.light) .coast { fill: color-mix(in srgb, var(--bg2) 92%, var(--ink)); }
-  body:not(.light) .ab { fill: color-mix(in srgb, var(--sea) 85%, var(--ink)); }
-  body:not(.light) .ab-lv1 { fill: color-mix(in srgb, var(--lv1) 14%, var(--sea)); stroke: var(--lv1); }
-  body:not(.light) .ab-lv2 { fill: color-mix(in srgb, var(--lv2) 18%, var(--sea)); }
-  body:not(.light) .ab-lv3 { fill: color-mix(in srgb, var(--lv3) 16%, var(--sea)); }
-  body:not(.light) .ab-lv4 { fill: color-mix(in srgb, var(--lv3) 30%, var(--sea)); stroke: color-mix(in srgb, var(--lv3) 60%, var(--ink)); }
-}
+.ab-lv4 { fill: light-dark(color-mix(in srgb, var(--lv3) 24%, var(--sea)), color-mix(in srgb, var(--lv3) 30%, var(--sea))); stroke: light-dark(var(--lv4), color-mix(in srgb, var(--lv3) 60%, var(--ink))); stroke-width: 1; }
 .trkmap .ab { stroke-width: 0.6; }
 /* Real reefs (OpenStreetMap) take the atoll tints above. Islands get a stroke in their own colour so a 300 m island still shows as a speck. */
 .reef { fill-rule: evenodd; stroke-width: 0.6; stroke-linejoin: round; }

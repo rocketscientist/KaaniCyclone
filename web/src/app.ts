@@ -14,6 +14,36 @@ const root = document.getElementById('app')!;
 let version = 0;
 let render: () => Promise<void> = async () => {};
 const prefs = { allSources: false, rows: 'severe' as 'severe' | 'changed' | 'all', kind: 'all' as 'all' | 'resort' | 'airport', showAll: false, mapHour: -1, satellite: false };
+
+// Light or dark: the device's by default, or fixed by the switch and remembered on this device.
+type Theme = 'auto' | 'light' | 'dark';
+const THEMES: [Theme, string][] = [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']];
+const saved = localStorage.getItem('theme');
+let theme: Theme = saved === 'light' || saved === 'dark' ? saved : 'auto';
+function applyTheme() {
+  document.documentElement.classList.toggle('light', theme === 'light');
+  document.documentElement.classList.toggle('dark', theme === 'dark');
+}
+applyTheme();
+function themeRow(): HTMLElement {
+  const seg = el('div', { class: 'segmented', role: 'group', 'aria-label': 'Appearance' });
+  const draw = () =>
+    seg.replaceChildren(
+      ...THEMES.map(([t, lab]) => {
+        const b = el('button', { 'aria-pressed': t === theme ? 'true' : 'false', title: t === 'auto' ? 'Follows this device' : false }, lab);
+        b.addEventListener('click', () => {
+          theme = t;
+          if (t === 'auto') localStorage.removeItem('theme');
+          else localStorage.setItem('theme', t);
+          applyTheme();
+          draw();
+        });
+        return b;
+      }),
+    );
+  draw();
+  return el('div', { class: 'theme-row' }, el('span', { class: 'cap' }, 'Appearance'), seg);
+}
 // Size observers of the screen on show; disconnected before the next screen is drawn.
 let observers: ResizeObserver[] = [];
 function onResize(target: Element, fn: () => void) {
@@ -1208,6 +1238,7 @@ async function placesScreen() {
       mine.length ? el('div', { class: 'list' }, ...mine.map((r) => islandRow(r, h.mine.get(r.id) ?? null))) : el('p', { class: 'empty' }, 'No places saved yet.'),
       el('a', { class: 'link-row', href: '/all', 'data-nav': true }, el('span', {}, el('span', { class: 'title' }, 'All islands'), el('span', { class: 'sub' }, 'When each island gets its worst, and where the storm goes')), chevron()),
       el('a', { class: 'link-row', href: '/resorts', 'data-nav': true }, el('span', {}, el('span', { class: 'title' }, 'Resorts & airports'), el('span', { class: 'sub' }, 'The same for every resort and airport')), chevron()),
+      themeRow(),
     ),
   );
 }
@@ -1307,7 +1338,7 @@ function deskPage(h: Home, current: string | undefined, main: (HTMLElement | nul
     alertsRow(h.isl, h.o.mmsIssued),
   );
   root.replaceChildren(
-    el('div', { class: 'desk' }, staleBanner(h.o.ages), header, el('div', { class: 'desk-body' }, el('aside', { class: 'side', 'aria-label': side ? 'Resorts and airports' : 'Islands' }, ...islandLists(h, current, side)), el('main', { class: 'desk-main' }, ...main))),
+    el('div', { class: 'desk' }, staleBanner(h.o.ages), header, el('div', { class: 'desk-body' }, el('aside', { class: 'side', 'aria-label': side ? 'Resorts and airports' : 'Islands' }, ...islandLists(h, current, side), themeRow()), el('main', { class: 'desk-main' }, ...main))),
   );
 }
 
