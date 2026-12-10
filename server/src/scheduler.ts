@@ -158,7 +158,6 @@ export const JOBS: Job[] = [
     run: (db) => {
       const t = nowS();
       db.prepare('DELETE FROM rate_limits WHERE reset_at <= ?').run(t);
-      db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(t);
       return Promise.resolve(0);
     },
   },

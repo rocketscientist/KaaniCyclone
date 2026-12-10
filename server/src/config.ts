@@ -5,10 +5,6 @@ const Env = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(8080),
   HOST: z.string().default('127.0.0.1'),
   DATA_DIR: z.string().min(1).default(new URL('../../data/', import.meta.url).pathname),
-  // Owner sign-in passphrase. Without it the owner screens stay locked. Length is the owner's
-  // choice (a short one was chosen knowingly); the sign-in rate limit is the guard.
-  // An empty value (as left in .env.example) means not set.
-  OWNER_PASSPHRASE: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(1).optional()),
   // Number of reverse-proxy hops in front of the app (0 when exposed directly).
   TRUST_PROXY: z.coerce.number().int().min(0).max(5).default(0),
   // Origins allowed to call the API cross-origin; normally none (same-origin only).
@@ -16,7 +12,7 @@ const Env = z.object({
     .string()
     .default('')
     .transform((s) => s.split(',').map((x) => x.trim()).filter(Boolean)),
-  // Set to 0 only when testing over plain http on a non-localhost address.
+  // HSTS, telling browsers to use https only. Set to 0 only when testing over plain http on a LAN.
   SECURE_COOKIES: z.enum(['0', '1']).default('1').transform((v) => v === '1'),
   INSTANCE_ID: z.string().default(`${process.pid}-${Math.random().toString(36).slice(2, 8)}`),
 });
@@ -27,7 +23,6 @@ export const config = {
   port: env.PORT,
   host: env.HOST,
   dataDir: env.DATA_DIR,
-  ownerPassphrase: env.OWNER_PASSPHRASE,
   trustProxy: env.TRUST_PROXY,
   corsOrigins: env.CORS_ORIGINS,
   secureCookies: env.SECURE_COOKIES,

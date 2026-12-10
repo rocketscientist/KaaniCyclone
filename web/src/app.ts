@@ -1,4 +1,4 @@
-// Owner app. Phones (under 1100 px) get one screen at a time: My places, all islands, island,
+// The app. Phones (under 1100 px) get one screen at a time: My places, all islands, island,
 // analysis. Desktops get the design's web pages: a header and an island sidebar beside either all
 // islands or one island. Updates arrive over a server-sent event stream; each refetches the screen.
 import { Chart } from './chart.ts';
@@ -92,7 +92,6 @@ async function show() {
   try {
     await render();
   } catch (e) {
-    if (e instanceof ApiError && e.status === 401) return loginScreen();
     root.replaceChildren(el('main', { class: 'page' }, el('p', { class: 'empty' }, e instanceof ApiError ? e.message : 'Could not load. Check the connection; this page retries when new data arrives.')));
   }
 }
@@ -1381,27 +1380,7 @@ async function deskIsland(id: string) {
   ], side);
 }
 
-// ------------------------------------------------------------------ sign-in and live updates
-function loginScreen() {
-  const input = el('input', { type: 'password', autocomplete: 'current-password', 'aria-label': 'Passphrase', placeholder: 'Passphrase', required: true, maxlength: 200 });
-  const msg = el('p', { class: 'sub', role: 'status' });
-  const form = el('form', { class: 'login' }, el('h1', {}, 'Storm safety'), el('p', { class: 'sub' }, 'Sign in to see every island.'), input, el('button', { type: 'submit', class: 'primary' }, 'Sign in'), msg);
-  form.addEventListener('submit', (e) => {
-    e.preventDefault();
-    msg.textContent = '';
-    api('/api/login', { method: 'POST', body: JSON.stringify({ passphrase: input.value }) })
-      .then(() => {
-        listen();
-        return route();
-      })
-      .catch((err: unknown) => {
-        msg.textContent = err instanceof ApiError ? err.message : 'Could not sign in.';
-      });
-  });
-  root.replaceChildren(el('main', { class: 'page' }, form));
-  input.focus();
-}
-
+// ------------------------------------------------------------------ live updates
 function listen() {
   const es = new EventSource('/api/events');
   es.addEventListener('version', (e) => {
@@ -1413,8 +1392,5 @@ function listen() {
   });
 }
 
-void api<{ owner: boolean }>('/api/me').then((me) => {
-  if (!me.owner) return loginScreen();
-  listen();
-  return route();
-});
+listen();
+void route();

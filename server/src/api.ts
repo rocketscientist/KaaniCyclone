@@ -1,5 +1,5 @@
-// Web server. Owner screens need a session; a friend link opens only its own island.
-// Everything is read-only except sign-in and sign-out.
+// Web server. The site is open to anyone, with no sign-in; a friend link opens only its own island.
+// Everything is read-only.
 import express, { type NextFunction, type Request, type Response } from 'express';
 import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
@@ -19,10 +19,9 @@ import { motion } from './calc/storm.ts';
 import { activeAlerts, likelihoods, mmsIslandView } from './sources/mms.ts';
 import { statedMotion, type Reasoning } from './sources/jtwc.ts';
 import { imdStageNow, imdStages, imdStatedStages, type Bulletin } from './sources/imd.ts';
-import { createSession, endSession, friendIsland, passphraseOk, sessionValid, SqliteRateStore, FRIEND_TOKEN, SESSION_DAYS } from './auth.ts';
+import { friendIsland, SqliteRateStore, FRIEND_TOKEN } from './auth.ts';
 
 const WEB = fileURLToPath(new URL('../../web/', import.meta.url));
-const COOKIE = config.secureCookies ? '__Host-sid' : 'sid';
 const MAX_STREAMS = 100;
 
 class HttpError extends Error {
@@ -37,20 +36,11 @@ class HttpError extends Error {
 
 const IslandParams = z.object({ id: z.string().regex(/^[a-z0-9-]{1,64}$/) }).strict();
 const FriendParams = z.object({ token: z.string().regex(FRIEND_TOKEN) }).strict();
-const LoginBody = z.object({ passphrase: z.string().min(1).max(200) }).strict();
 const NoQuery = z.object({}).strict();
 const IslandQuery = z.object({ span: z.enum(['storm', 'today']).optional() }).strict();
 // Ensemble members (GEFS, ECMWF, MOGREPS, Canadian): their spread gives the cone.
 const ENSEMBLE_MEMBER = /^(AP|EE|EN|UE|CP)\d\d$/;
 const CONE_MIN_MEMBERS = 5;
-
-function cookie(req: Request, name: string): string | undefined {
-  for (const part of (req.headers.cookie ?? '').split(';')) {
-    const i = part.indexOf('=');
-    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
-  }
-  return undefined;
-}
 
 /** Newest successful fetch per source group, for "Updated … ago" and the stale banner. */
 function sourceAges(db: DB) {
@@ -413,11 +403,10 @@ export function startServer(db: DB): { server: Server; close: () => void } {
     next();
   });
 
-  const limiter = (prefix: string, windowMs: number, limit: number, failedOnly = false) =>
+  const limiter = (prefix: string, windowMs: number, limit: number) =>
     rateLimit({
       windowMs,
       limit,
-      skipSuccessfulRequests: failedOnly,
       standardHeaders: 'draft-8',
       legacyHeaders: false,
       store: new SqliteRateStore(db, prefix),
@@ -425,42 +414,15 @@ export function startServer(db: DB): { server: Server; close: () => void } {
     });
 
   app.use('/api', limiter('api:', 60_000, 300));
-  app.use(express.json({ limit: '2kb' }));
-
-  const isOwner = (req: Request) => sessionValid(db, cookie(req, COOKIE));
-  const requireOwner = (req: Request, _res: Response, next: NextFunction) => {
-    if (!isOwner(req)) throw new HttpError(401, 'unauthorized', 'Sign in to see this.');
-    next();
-  };
 
   app.get('/healthz', (_req, res) => {
     db.prepare('SELECT 1').get();
     res.json({ ok: true });
   });
 
-  // Only wrong passphrases count toward the limit.
-  app.post('/api/login', limiter('login:', 15 * 60_000, 5, true), (req, res) => {
-    const { passphrase } = LoginBody.parse(req.body);
-    if (!config.ownerPassphrase) throw new HttpError(503, 'not_configured', 'Owner sign-in is not set up on this server.');
-    if (!passphraseOk(passphrase)) throw new HttpError(401, 'wrong_passphrase', 'That passphrase is not right.');
-    res.cookie(COOKIE, createSession(db), { httpOnly: true, secure: config.secureCookies, sameSite: 'strict', path: '/', maxAge: SESSION_DAYS * 86400_000 });
-    res.json({ ok: true });
-  });
-
-  app.post('/api/logout', (req, res) => {
-    endSession(db, cookie(req, COOKIE));
-    res.clearCookie(COOKIE, { httpOnly: true, secure: config.secureCookies, sameSite: 'strict', path: '/' });
-    res.json({ ok: true });
-  });
-
-  app.get('/api/me', (req, res) => {
-    NoQuery.parse(req.query);
-    res.json({ owner: isOwner(req) });
-  });
-
   // All islands, or all resorts and airports: the same summary, stored by the scheduler.
   for (const [path, which] of [['/api/overview', 'islands'], ['/api/resorts', 'resorts']] as const)
-    app.get(path, requireOwner, (req, res) => {
+    app.get(path, (req, res) => {
       NoQuery.parse(req.query);
       const o = storedOverview(db, which);
       if (!o) throw new HttpError(503, 'warming_up', 'The first forecasts are still being collected.');
@@ -468,14 +430,14 @@ export function startServer(db: DB): { server: Server; close: () => void } {
       res.type('application/json').send(`{"ages":${JSON.stringify(sourceAges(db))},"version":${dataVersion(db)},"mmsIssued":${issued},"overview":${o}}`);
     });
 
-  app.get('/api/islands', requireOwner, (req, res) => {
+  app.get('/api/islands', (req, res) => {
     NoQuery.parse(req.query);
     const islands = db.prepare('SELECT id, name, atoll, lat, lon FROM islands ORDER BY atoll, name').all();
     const places = db.prepare('SELECT island_id, label FROM places ORDER BY sort').all() as { island_id: string; label: string }[];
     res.json({ islands, places: places.map((p) => ({ id: p.island_id, label: p.label })) });
   });
 
-  app.get('/api/island/:id', requireOwner, (req, res) => {
+  app.get('/api/island/:id', (req, res) => {
     const { id } = IslandParams.parse(req.params);
     const { span } = IslandQuery.parse(req.query);
     const v = islandView(db, id, undefined, span);
@@ -485,17 +447,17 @@ export function startServer(db: DB): { server: Server; close: () => void } {
     res.json({ ages: sourceAges(db), version: dataVersion(db), island, ...rest, mms: mmsIslandView(db, i) });
   });
 
-  app.get('/api/storms', requireOwner, (req, res) => {
+  app.get('/api/storms', (req, res) => {
     NoQuery.parse(req.query);
     res.json({ ages: sourceAges(db), storms: stormsForMap(db) });
   });
 
-  app.get('/api/scores', requireOwner, (req, res) => {
+  app.get('/api/scores', (req, res) => {
     NoQuery.parse(req.query);
     res.json({ scores: modelScores(db) });
   });
 
-  app.get('/api/status', requireOwner, (req, res) => {
+  app.get('/api/status', (req, res) => {
     NoQuery.parse(req.query);
     const sources = db.prepare('SELECT source, last_attempt_at, last_ok_at, last_data_time, last_error FROM source_status ORDER BY source').all();
     const jobs = db.prepare('SELECT name, next_at, lease_until FROM jobs ORDER BY name').all();
@@ -504,7 +466,7 @@ export function startServer(db: DB): { server: Server; close: () => void } {
 
   // Live updates: one poll of the shared data version per process, fanned out to open pages.
   const streams = new Set<Response>();
-  app.get('/api/events', requireOwner, (req, res) => {
+  app.get('/api/events', (req, res) => {
     NoQuery.parse(req.query);
     if (streams.size >= MAX_STREAMS) throw new HttpError(503, 'busy', 'Too many open pages.');
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
@@ -536,7 +498,8 @@ export function startServer(db: DB): { server: Server; close: () => void } {
   });
 
   // Static files: fixed folders only, never a path built from the request beyond express.static's own checks.
-  const staticOpts = { index: false, dotfiles: 'deny' as const, fallthrough: true, maxAge: 0 };
+  // Five minutes: browsers and Cloudflare reuse the JS and CSS, and a deploy reaches everyone within that.
+  const staticOpts = { index: false, dotfiles: 'deny' as const, fallthrough: true, maxAge: 5 * 60_000 };
   app.use('/assets', express.static(`${WEB}public`, staticOpts));
   app.use('/assets', express.static(`${WEB}dist`, staticOpts));
   app.get('/f/:token', (req, res) => {

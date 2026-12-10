@@ -1,38 +1,12 @@
-// Owner sessions, friend links and the shared rate-limit store. Secrets are stored only as
-// SHA-256 hashes; comparisons of secrets use timingSafeEqual.
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+// Friend links and the shared rate-limit store. Link tokens are stored only as SHA-256 hashes.
+import { createHash, randomBytes } from 'node:crypto';
 import type { Store, IncrementResponse, Options } from 'express-rate-limit';
 import type { DB } from './db.ts';
-import { config } from './config.ts';
 import { nowS } from './time.ts';
 
-export const SESSION_DAYS = 30;
 export const FRIEND_TOKEN = /^[A-Za-z0-9_-]{32}$/;
 
-const sha256 = (s: string) => createHash('sha256').update(s).digest();
-const hashHex = (s: string) => sha256(s).toString('hex');
-
-/** Constant-time passphrase check. False when no passphrase is configured. */
-export function passphraseOk(input: string): boolean {
-  if (!config.ownerPassphrase) return false;
-  return timingSafeEqual(sha256(input), sha256(config.ownerPassphrase));
-}
-
-export function createSession(db: DB): string {
-  const id = randomBytes(32).toString('base64url');
-  const t = nowS();
-  db.prepare('INSERT INTO sessions (id_hash, created_at, expires_at) VALUES (?, ?, ?)').run(hashHex(id), t, t + SESSION_DAYS * 86400);
-  return id;
-}
-
-export function sessionValid(db: DB, id: string | undefined): boolean {
-  if (!id || id.length > 100) return false;
-  return db.prepare('SELECT 1 FROM sessions WHERE id_hash = ? AND expires_at > ?').get(hashHex(id), nowS()) !== undefined;
-}
-
-export function endSession(db: DB, id: string | undefined) {
-  if (id && id.length <= 100) db.prepare('DELETE FROM sessions WHERE id_hash = ?').run(hashHex(id));
-}
+const hashHex = (s: string) => createHash('sha256').update(s).digest('hex');
 
 /** Island a friend token opens, or undefined if unknown or revoked. */
 export function friendIsland(db: DB, token: string): string | undefined {

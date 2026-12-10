@@ -30,3 +30,27 @@ test('with secure cookies on, the page still loads over plain http (no forced ht
     close();
   }
 });
+
+test('the site is open: data loads without signing in, and there is no sign-in to find', async () => {
+  const { server, close } = startServer(openMemoryDb());
+  try {
+    if (!server.listening) await once(server, 'listening');
+    for (const path of ['/api/islands', '/api/storms', '/api/scores']) {
+      const res = await fetch(`http://127.0.0.1:${freePort}${path}`);
+      await res.text();
+      assert.equal(res.status, 200, path);
+      assert.equal(res.headers.get('set-cookie'), null, path);
+    }
+    // Static files may be cached for 5 minutes (the built JS is served by the same rule, but isn't built in a test run).
+    const css = await fetch(`http://127.0.0.1:${freePort}/assets/app.css`);
+    await css.text();
+    assert.equal(css.headers.get('cache-control'), 'public, max-age=300');
+    for (const path of ['/api/login', '/api/logout']) {
+      const res = await fetch(`http://127.0.0.1:${freePort}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"passphrase":"x"}' });
+      await res.text();
+      assert.equal(res.status, 404, path);
+    }
+  } finally {
+    close();
+  }
+});

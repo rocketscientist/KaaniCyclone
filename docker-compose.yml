@@ -1,6 +1,6 @@
 # On the host:
 #   git clone https://github.com/rocketscientist/KaaniCyclone.git && cd KaaniCyclone
-#   cp .env.example .env        # set OWNER_PASSPHRASE
+#   cp .env.example .env
 #   docker compose up -d --build
 # HTTPS is Cloudflare's: proxied DNS record (orange cloud) to this host, SSL mode "Flexible" (Cloudflare
 # talks to this app over http on port 80). Only Cloudflare should reach port 80: allow just its IP ranges

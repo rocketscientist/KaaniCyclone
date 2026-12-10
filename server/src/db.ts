@@ -224,7 +224,7 @@ CREATE TABLE IF NOT EXISTS friend_links (
   revoked_at INTEGER
 );
 
--- Owner sessions, by SHA-256 of the cookie value.
+-- Unused since the site dropped its sign-in; kept so existing databases need no migration.
 CREATE TABLE IF NOT EXISTS sessions (
   id_hash TEXT PRIMARY KEY,
   created_at INTEGER NOT NULL,
