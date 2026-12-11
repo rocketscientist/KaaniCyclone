@@ -2,8 +2,10 @@ import { stormsForMap } from '../src/api.ts';
 import { nowS } from '../src/time.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { openMemoryDb } from '../src/db.ts';
-import { stormViews } from '../src/calc/island.ts';
+import { kvSet, openMemoryDb } from '../src/db.ts';
+import { islandView, stormViews } from '../src/calc/island.ts';
+import { loadIslands } from '../src/islands.ts';
+import { pack } from '../src/series.ts';
 import { bearingDeg, compass16, distanceKm } from '../src/geo.ts';
 
 test('storm "now" direction is the bearing to the current centre, not to closest approach', () => {
@@ -224,4 +226,35 @@ test('IMD stages are the ones its bulletins state, not worked out from the midpo
   assert.equal(became?.t, t0, 'Severe Cyclonic Storm from bulletin No. 17, not No. 16');
   const [m] = stormsForMap(db, t0);
   assert.equal(m?.stages.find((g) => g.code === 'SCS')?.from, t0);
+});
+
+test('models demoted for missing wind events still count towards the rain level', () => {
+  const db = openMemoryDb();
+  loadIslands(db);
+  const t0 = Date.UTC(2026, 11, 10, 0) / 1000;
+  const loc = islandView(db, 'male', t0)?.island.location_id;
+  assert.ok(loc);
+  // Tiers are judged on wind only (scores.ts); ICON and ECMWF missed the wind events.
+  const tier = (t: string) => ({ tier: t, reason: '' });
+  kvSet(db, 'model_scores', JSON.stringify({ at: t0, scores: [
+    { model: 'icon_global', tier: tier('demoted') },
+    { model: 'ecmwf_ifs025', tier: tier('demoted') },
+    { model: 'gfs_global', tier: tier('unproven') },
+  ] }));
+  // Light wind throughout, so rain alone sets the level.
+  const rain = (model: string, mmPerHour: number) => {
+    const run = Number(db.prepare(`INSERT INTO runs (source, model, run_time, fetched_at, complete) VALUES ('open-meteo', ?, ?, ?, 1)`).run(model, t0 - 6 * 3600, t0).lastInsertRowid);
+    const ins = db.prepare(`INSERT INTO forecast_series (run_id, location_id, variable, start_time, step_s, data) VALUES (?, ?, ?, ?, 3600, ?)`);
+    ins.run(run, loc, 'rain', t0 - 6 * 3600, pack(new Float32Array(48).fill(mmPerHour)));
+    ins.run(run, loc, 'wind', t0 - 6 * 3600, pack(new Float32Array(48).fill(10)));
+  };
+  // 22 mm an hour is 132 mm in 6 h: MMS level 3. Two of three models forecast it, GFS stays dry.
+  rain('icon_global', 22);
+  rain('ecmwf_ifs025', 22);
+  rain('gfs_global', 0);
+  const v = islandView(db, 'male', t0);
+  assert.ok(v);
+  assert.equal(v.impact.maxLevel, 3);
+  assert.equal(v.impact.reason?.levels.rain, 3);
+  assert.deepEqual(v.impact.reason?.rainModels, { n: 2, of: 3 });
 });

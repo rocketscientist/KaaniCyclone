@@ -377,7 +377,8 @@ export function islandView(db: DB, island: string | Island, now = nowS(), span?:
   const nearRain = nearIds.map((id) => loadSeries(db, id, 'rain', { sinceRun: times[0] - 10 * 86400 }));
   const rainFor = (f: ReturnType<typeof forecastAsOf>, asOf: number, share?: number) => {
     const near = nearRain.map((sr) => latestPerModel(sr, times, asOf));
-    const models = [...f.per.rain.entries()].filter(([m]) => f.included(m)).map(([m, own]) => [own, ...near.map((n) => n.get(m)).filter((r): r is Float64Array => !!r)]);
+    // Every model counts: tiers are judged on wind events only, so they say nothing about a model's rain.
+    const models = [...f.per.rain.entries()].map(([m, own]) => [own, ...near.map((n) => n.get(m)).filter((r): r is Float64Array => !!r)]);
     return rainLevels(models, share);
   };
   const rainNow = rainFor(fc, now);
