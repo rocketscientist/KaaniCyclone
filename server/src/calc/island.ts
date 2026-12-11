@@ -284,7 +284,7 @@ export interface IssueBlend {
   asOf: number;
   wind: (number | null)[];
   rain: (number | null)[];
-  /** Wettest nearby 6-h total that 1 in 3 models reach, as in `rain.wet6h`, for comparing forecasts. */
+  /** Wettest nearby 6-h total that 2 models reach, as in `rain.wet6h`, for comparing forecasts. */
   rain6: (number | null)[];
   sea: (number | null)[];
   peakWind: { v: number; t: number } | null;
@@ -382,10 +382,10 @@ export function islandView(db: DB, island: string | Island, now = nowS(), span?:
   const nearCells = [-1, 0, 1].flatMap((a) => [-1, 0, 1].map((b) => cellKey(isl.lat + a * config.cellDeg, isl.lon + b * config.cellDeg))).filter((id) => id !== isl.location_id);
   const nearIds = (db.prepare(`SELECT id FROM locations WHERE id IN (${nearCells.map(() => '?').join(',')})`).all(...nearCells) as { id: string }[]).map((r) => r.id);
   const nearRain = nearIds.map((id) => loadSeries(db, id, 'rain', { sinceRun: times[0] - 10 * 86400 }));
-  const rainFor = (f: ReturnType<typeof forecastAsOf>, asOf: number, share?: number) => {
+  const rainFor = (f: ReturnType<typeof forecastAsOf>, asOf: number, agree?: number) => {
     const near = nearRain.map((sr) => latestPerModel(sr, times, asOf));
     const models = [...f.per.rain.entries()].filter(([m]) => countsForRain(f, m)).map(([m, own]) => [own, ...near.map((n) => n.get(m)).filter((r): r is Float64Array => !!r)]);
-    return rainLevels(models, share);
+    return rainLevels(models, agree);
   };
   const rainNow = rainFor(fc, now);
 
@@ -402,8 +402,8 @@ export function islandView(db: DB, island: string | Island, now = nowS(), span?:
   const future = times.map((t) => t >= now - H);
   const maxLevel = Math.max(0, ...levels.filter((_, i) => future[i]));
   const worst = maxLevel > 0 ? windows(times, levels.map((l, i) => (future[i] ? l : 0)), (l) => l >= maxLevel)[0] ?? null : null;
-  // The same rules on the 1-in-10 high values give the earliest and latest plausible hours.
-  const levelsHigh = hazardLevels({ wind: wind.p90, gust: gust.p90, rainLevel: rainFor(fc, now, 0.1).level, swellFlood, inside34, inside50 }).levels;
+  // The same rules on the 1-in-10 high values (and one model alone for rain) give the earliest and latest plausible hours.
+  const levelsHigh = hazardLevels({ wind: wind.p90, gust: gust.p90, rainLevel: rainFor(fc, now, 1).level, swellFlood, inside34, inside50 }).levels;
   const range = worst
     ? (windows(times, levelsHigh.map((l, i) => (future[i] ? l : 0)), (l) => l >= maxLevel).find((w) => w.start <= worst.end && w.end >= worst.start) ?? null)
     : null;

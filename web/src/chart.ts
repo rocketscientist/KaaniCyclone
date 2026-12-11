@@ -435,7 +435,7 @@ export class Chart {
     this.y += 8 + Math.ceil(items.length / cols) * 15;
   }
 
-  /** Rain: the wettest nearby 1 h and 6 h that 1 in 3 models reach, against the MMS amounts. */
+  /** Rain: the wettest nearby 1 h and 6 h that 2 models reach, against the MMS amounts. */
   rain() {
     const d = this.d;
     const R = d.rain;
@@ -445,7 +445,7 @@ export class Chart {
     const n = Math.max(0, ...R.of);
     const cmp = this.d.issues[this.o.compare]?.rain6;
     this.title('Rain', 'mm · wettest 1 h and 6 h nearby');
-    this.note(`What 1 in 3 of the ${n} models reach within 3 hours, ${R.cells > 1 ? 'here or in a neighbouring grid cell' : 'at this grid point'}. Shaded where that reaches an MMS level.`, 'ink3', 9);
+    this.note(`${n > 1 ? `What 2 of the ${n} models reach` : 'What the one model reaches'} within 3 hours, ${R.cells > 1 ? 'here or in a neighbouring grid cell' : 'at this grid point'}. Shaded where that reaches an MMS level.`, 'ink3', 9);
     const tideHours = R.highTide.map((v, i) => (v && i >= from && this.inwin(i) ? i : -1)).filter((i) => i >= 0);
     // Inline legend, wrapping on a phone.
     const items: [string, string, boolean][] = [['m2', '1 h', false], ['fc', '6 h', false]];

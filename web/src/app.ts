@@ -283,7 +283,7 @@ function headline(d: IslandData): string {
   else if (by.has('wind') || by.has('gust')) parts.push(lv >= 3 ? 'gale' : 'strong wind');
   const i = d.times.indexOf(w.start);
   const j = d.times.indexOf(w.end);
-  // Same rule as the rain level (MMS amounts, 1 in 3 models), so the headline never disagrees with it.
+  // Same rule as the rain level (MMS amounts, 2 models agreeing), so the headline never disagrees with it.
   if (by.has('rain') || (d.rain?.level.slice(i, j + 1).some((v) => v >= 1) ?? false)) parts.push('heavy rain');
   if (by.has('sea')) parts.push('long swell at high tide');
   const what = parts.length ? parts.join(' and ') : `impact level ${lv}`;
@@ -497,7 +497,7 @@ function figures(d: IslandData): HTMLElement {
   cells.push(['Gale-force wind', gale ? when(gale.a) : 'Not forecast', gale ? `≥ 63 km/h until ${gale.end ? 'beyond this forecast' : when(gale.b)}` : `chance peaks at ${Math.round(100 * (max(b.wind.chance63.slice(from)) ?? 0))}%`, !!gale]);
   const pw = pk(b.wind.median);
   cells.push(['Peak wind', pw >= 0 ? `${num(b.wind.median[pw])} km/h` : '–', pw >= 0 ? `gusts ${num(b.gust.median[pw])} · ${when(d.times[pw]!)}` : '', pw >= 0 && (b.wind.median[pw] ?? 0) >= 50]);
-  // Heavy rain = an MMS rain level reached by 1 in 3 models (same rule as the impact level).
+  // Heavy rain = an MMS rain level reached by 2 models (same rule as the impact level).
   const heavy = d.rain ? win(d.rain.level, 1) : null;
   const r24 = max(b.rain.rolling24.slice(from));
   const w6 = d.rain ? max(d.rain.wet6h.slice(from)) : null;
@@ -645,7 +645,7 @@ function chartBlock(d: IslandData, layer: 'decision' | 'analysis', scores?: Scor
 }
 
 const FOOTNOTES = [
-  'Shading marks hours that cross a threshold: wind 50 km/h or more; rain at an MMS level, when at least 1 in 3 models reach 50 mm in 1 h or 80 mm in 6 h within 3 hours, here or in a neighbouring grid cell. No shading does not mean no hazard.',
+  'Shading marks hours that cross a threshold: wind 50 km/h or more; rain at an MMS level, when at least 2 models reach 50 mm in 1 h or 80 mm in 6 h within 3 hours, here or in a neighbouring grid cell. No shading does not mean no hazard.',
   'Wind is a 10-minute mean at 10 m from the blend of the trusted forecast models; storm categories use the agency’s own averaging at the storm centre.',
   'Sea level is the wave model’s tide and surge plus wave setup on the reef, estimated as 0.15 × wave height; surf beat is not included. Flood lines for each island are not set yet, so sea raises an island to level 1 at most (long swell at high tide).',
 ];

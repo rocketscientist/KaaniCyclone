@@ -159,7 +159,7 @@ export interface Issue {
   asOf: number;
   wind: (number | null)[];
   rain: (number | null)[];
-  /** Wettest nearby 6-h total that 1 in 3 models reach (absent from a server not yet restarted). */
+  /** Wettest nearby 6-h total that 2 models reach (absent from a server not yet restarted). */
   rain6?: (number | null)[];
   sea: (number | null)[];
   peakWind: { v: number; t: number } | null;
@@ -214,11 +214,11 @@ export interface MmsView {
   regional: { region: string; km: number; validFrom: number; validTo: number; fetchedAt: number; en: MmsWords; dv: Partial<MmsWords> | null } | null;
 }
 export interface RainView {
-  /** MMS rain level per hour: the highest that at least 1 in 3 models reach. */
+  /** MMS rain level per hour: the highest that at least 2 models reach. */
   level: number[];
   reach: number[];
   of: number[];
-  /** Wettest 1-h and 6-h totals within 3 h and one grid cell, as reached by 1 in 3 models. */
+  /** Wettest 1-h and 6-h totals within 3 h and one grid cell, as reached by 2 models. */
   wet1h: (number | null)[];
   wet6h: (number | null)[];
   /** Share of models crossing each MMS line, per hour. */

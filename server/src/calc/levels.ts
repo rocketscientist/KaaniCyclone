@@ -75,7 +75,7 @@ export function levelReason(r: ReturnType<typeof hazardLevels>, h: { wind: Num; 
     wind3h: round(r.wind3h[i] ?? NaN),
     wind1h: round(h.wind[i] ?? NaN),
     gust: round(h.gust[i] ?? NaN),
-    // The wettest 1 h and 6 h that 1 in 3 models reach, and how many reach the rain level.
+    // The wettest 1 h and 6 h that 2 models reach, and how many reach the rain level.
     rain1h: round(rain.wet1h[i] ?? NaN),
     rain6h: round(rain.wet6h[i] ?? NaN),
     rainModels: { n: rain.reach[i] ?? 0, of: rain.of[i] ?? 0 },
@@ -121,12 +121,12 @@ function wettest(rows: Num[], n: number, len: number): Float64Array {
 }
 
 export interface RainLevels {
-  /** MMS rain level per hour: the highest one that at least `share` of the models reach. */
+  /** MMS rain level per hour: the highest one that at least `agree` models reach. */
   level: number[];
   /** Models at or above that level (at or above level 1 when the level is 0), and models with data. */
   reach: number[];
   of: number[];
-  /** Wettest nearby 1-h and 6-h totals that `share` of the models reach (the k-th wettest model). */
+  /** Wettest nearby 1-h and 6-h totals that `agree` models reach (the `agree`-th wettest model). */
   wet1h: number[];
   wet6h: number[];
   /** Share of models (0–1) crossing each MMS line, per hour; NaN where no model has data. */
@@ -137,15 +137,18 @@ export interface RainLevels {
 
 /**
  * `models`: per model in the blend, its hourly rain rows for the island's own location and its
- * neighbouring cells. `share` 1/3 gives the level shown; a lower share gives the high side.
+ * neighbouring cells. Two models agreeing gives the level shown (the only model, when just one has
+ * data); one gives the high side. In a replay of 9–10 Dec 2026 against MMS gauges, "2 agree" warned as
+ * often as "1 in 3 of 7" and reached the measured level 5 times in 12, not 2, with one false warning
+ * in 122 dry forecasts; one model alone gave 7 false level-3 warnings.
  */
-export function rainLevels(models: Num[][], share = 1 / 3): RainLevels {
+export function rainLevels(models: Num[][], agree = 2): RainLevels {
   const len = Math.max(0, ...models.flatMap((rows) => rows.map((r) => r.length)));
   const w1 = models.map((rows) => wettest(rows, 1, len));
   const w6 = models.map((rows) => wettest(rows, 6, len));
   const out: RainLevels = { level: [], reach: [], of: [], wet1h: [], wet6h: [], chance: RAIN_LINES.map((l) => ({ ...l, p: [] })), chanceAny: [] };
-  // k-th largest of the values present, with k = how many models make up `share`.
-  const kth = (vals: number[], need: number) => (vals.length ? (vals.sort((a, b) => b - a)[need - 1] ?? NaN) : NaN);
+  // The k-th largest of the values present, k at most how many there are.
+  const kth = (vals: number[], k: number) => (vals.length ? vals.sort((a, b) => b - a)[Math.min(k, vals.length) - 1] : NaN);
   for (let i = 0; i < len; i++) {
     const lv: number[] = [];
     const v1: number[] = [];
@@ -159,8 +162,7 @@ export function rainLevels(models: Num[][], share = 1 / 3): RainLevels {
       lv.push(Math.max(Number.isNaN(a) ? 0 : lineLevel(1, a), Number.isNaN(b) ? 0 : lineLevel(6, b)));
     });
     const of = lv.length;
-    // Tolerance so that exactly 1 in 3 (2 of 6) counts despite floating point.
-    const need = Math.max(1, Math.ceil(share * of - 1e-9));
+    const need = Math.min(agree, of);
     let level = 0;
     for (let L = 4; L >= 1 && of; L--)
       if (lv.filter((x) => x >= L).length >= need) {
@@ -170,8 +172,8 @@ export function rainLevels(models: Num[][], share = 1 / 3): RainLevels {
     out.level.push(level);
     out.reach.push(lv.filter((x) => x >= Math.max(1, level)).length);
     out.of.push(of);
-    out.wet1h.push(kth(v1, Math.max(1, Math.ceil(share * v1.length - 1e-9))));
-    out.wet6h.push(kth(v6, Math.max(1, Math.ceil(share * v6.length - 1e-9))));
+    out.wet1h.push(kth(v1, agree));
+    out.wet6h.push(kth(v6, agree));
     for (const c of out.chance) {
       const vals = c.hours === 1 ? v1 : v6;
       c.p.push(vals.length ? vals.filter((v) => v >= c.mm).length / vals.length : NaN);

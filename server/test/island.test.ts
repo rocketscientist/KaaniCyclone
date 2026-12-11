@@ -242,9 +242,9 @@ test('rain level: a model counts on its rain record, and on its wind record unti
     score('gfs_global', 'demoted', 'unproven'), // left out: no rain record, bad on wind
     score('jma_gsm', 'unproven', 'unproven'), // counts
   ] }));
-  // ICON and GFS forecast 132 mm in 6 h (level 3), the others stay dry; wind is light throughout.
-  // Counting by wind record alone would take ECMWF and JMA (both dry) and give no rain level.
-  for (const [model, mm] of [['icon_global', 22], ['ecmwf_ifs025', 0], ['gfs_global', 22], ['jma_gsm', 0]] as const) {
+  // ICON, GFS and JMA forecast 132 mm in 6 h (level 3), ECMWF stays dry; wind is light throughout.
+  // Counting by wind record alone would take ECMWF and JMA: one wet model, so no rain level.
+  for (const [model, mm] of [['icon_global', 22], ['ecmwf_ifs025', 0], ['gfs_global', 22], ['jma_gsm', 22]] as const) {
     const run = Number(db.prepare(`INSERT INTO runs (source, model, run_time, fetched_at, complete) VALUES ('open-meteo', ?, ?, ?, 1)`).run(model, t0 - 6 * 3600, t0).lastInsertRowid);
     const ins = db.prepare(`INSERT INTO forecast_series (run_id, location_id, variable, start_time, step_s, data) VALUES (?, ?, ?, ?, 3600, ?)`);
     ins.run(run, loc, 'rain', t0 - 6 * 3600, pack(new Float32Array(48).fill(mm)));
@@ -253,6 +253,6 @@ test('rain level: a model counts on its rain record, and on its wind record unti
   const v = islandView(db, 'male', t0);
   assert.ok(v);
   assert.equal(v.impact.maxLevel, 3);
-  // ICON and JMA count; one of the two (ICON) reaches level 3, which is 1 in 3 or more.
-  assert.deepEqual(v.impact.reason?.rainModels, { n: 1, of: 2 });
+  // ICON and JMA count, and both reach level 3.
+  assert.deepEqual(v.impact.reason?.rainModels, { n: 2, of: 2 });
 });

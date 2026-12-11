@@ -69,18 +69,20 @@ test('a burst in a neighbouring cell counts for the island', () => {
   assert.equal(r.level[12], 2);
 });
 
-test('the level is the highest one at least 1 in 3 models reach, with the share per line', () => {
+test('the level is the highest one at least 2 models reach, with the share per line', () => {
   const burst = () => { const b = dry(); b[12] = 55; return b; };
-  // 7 models, 2 with a 55 mm hour: 2/7 is under 1 in 3, so no level, but the chance is shown.
+  // 7 models, 1 with a 55 mm hour: one model alone sets no level, but the chance is shown.
+  const one7 = rainLevels([one(burst()), ...Array.from({ length: 6 }, () => one(dry()))]);
+  assert.equal(one7.level[12], 0);
+  assert.equal(chanceOf(one7, 1, 50)[12].toFixed(3), (1 / 7).toFixed(3));
+  assert.equal(one7.of[12], 7);
+  // A second model tips it, however many models there are.
   const two = rainLevels([one(burst()), one(burst()), ...Array.from({ length: 5 }, () => one(dry()))]);
-  assert.equal(two.level[12], 0);
-  assert.equal(chanceOf(two, 1, 50)[12].toFixed(3), (2 / 7).toFixed(3));
-  assert.equal(two.of[12], 7);
-  // A third model tips it.
-  const three = rainLevels([one(burst()), one(burst()), one(burst()), ...Array.from({ length: 4 }, () => one(dry()))]);
-  assert.equal(three.level[12], 1);
-  assert.equal(three.reach[12], 3);
-  assert.equal(three.wet1h[12], 55, 'the 1-h line shows the value 1 in 3 models reach');
+  assert.equal(two.level[12], 1);
+  assert.equal(two.reach[12], 2);
+  assert.equal(two.wet1h[12], 55, 'the 1-h line shows the value 2 models reach');
+  // With one model the only one with data, it alone decides.
+  assert.equal(rainLevels([one(burst())]).level[12], 1);
 });
 
 test('each model counts at the worse of its 1-h and 6-h levels, so models can reach a level by different rules', () => {
@@ -119,12 +121,12 @@ test('models without data at an hour are left out of the count; no data, no leve
   assert.ok(Number.isNaN(none.wet1h[12]));
 });
 
-test('a lower share gives the high-side level used for the earliest plausible start', () => {
+test('one model alone gives the high-side level used for the earliest plausible start', () => {
   const b = dry();
   b[12] = 60;
   const models = [one(b), ...Array.from({ length: 6 }, () => one(dry()))];
   assert.equal(rainLevels(models).level[12], 0);
-  assert.equal(rainLevels(models, 0.1).level[12], 1);
+  assert.equal(rainLevels(models, 1).level[12], 1);
 });
 
 test('levelReason cites how many models reach the rain level', () => {
