@@ -12,6 +12,8 @@ import { iocSeries } from '../src/sources/ioc.ts';
 import { parseAlert } from '../src/sources/mms.ts';
 import { parseHourly } from '../src/sources/openmeteo.ts';
 import { pack, unpack, toSeries } from '../src/series.ts';
+import { openMemoryDb } from '../src/db.ts';
+import { scoreModels, tierFor } from '../src/calc/scores.ts';
 
 const near = (a: number, b: number, tol: number) => assert.ok(Math.abs(a - b) <= tol, `${a} not within ${tol} of ${b}`);
 
@@ -200,4 +202,66 @@ test('series packing round-trips', () => {
   assert.ok(Number.isNaN(s[1]));
   const back = unpack(pack(s));
   assert.deepEqual([back[0], back[2]], [1, 2.5]);
+});
+
+test('rain scores at MMS gauges: ±3 h counts as a hit, a dry model misses, a burst at the wrong time is both', () => {
+  const db = openMemoryDb();
+  const t0 = Date.UTC(2026, 11, 9, 0) / 1000;
+  const H = 3600;
+  db.prepare(`INSERT INTO stations (source, station, name, lat, lon) VALUES ('mms', 'g1', 'Gauge', 4.2, 73.5)`).run();
+  // Measured: 20 mm an hour from +10 h to +15 h (120 mm in 6 h, MMS level 3), dry otherwise.
+  const obs = db.prepare(`INSERT INTO observations (source, station, obs_time, variable, value, fetched_at) VALUES ('mms', 'g1', ?, 'rain_1h', ?, ?)`);
+  for (let h = 0; h < 48; h++) obs.run(t0 + h * H, h >= 10 && h <= 15 ? 20 : 0, t0);
+  const run = (model: string, burstFrom: number | null) => {
+    const id = Number(db.prepare(`INSERT INTO runs (source, model, run_time, fetched_at, complete) VALUES ('open-meteo', ?, ?, ?, 1)`).run(model, t0 - 12 * H, t0).lastInsertRowid);
+    const v = new Float32Array(60).fill(0);
+    if (burstFrom !== null) for (let h = burstFrom; h < burstFrom + 6; h++) v[h + 12] = 20;
+    db.prepare(`INSERT INTO forecast_series (run_id, location_id, variable, start_time, step_s, data) VALUES (?, 'station:mms:g1', 'rain', ?, 3600, ?)`).run(id, t0 - 12 * H, pack(v));
+  };
+  run('gfs_global', 12); // 2 h late: within ±3 h
+  run('icon_global', null); // never wet
+  run('ukmo_global_deterministic_10km', 30); // a day late
+  const by = new Map(scoreModels(db, t0 + 48 * H).map((s) => [s.model, s.rain]));
+  const counts = (m: string) => {
+    const r = by.get(m);
+    return r && { hits: r.hits, misses: r.misses, falseAlarms: r.falseAlarms };
+  };
+  assert.deepEqual(counts('gfs_global'), { hits: 1, misses: 0, falseAlarms: 0 });
+  assert.deepEqual(counts('icon_global'), { hits: 0, misses: 1, falseAlarms: 0 });
+  assert.deepEqual(counts('ukmo_global_deterministic_10km'), { hits: 0, misses: 1, falseAlarms: 1 });
+  assert.equal(by.get('icon_global')?.mae6hMm !== null && (by.get('icon_global')?.pairs6h ?? 0) > 0, true);
+  assert.equal(by.get('gfs_global')?.tier.tier, 'unproven', 'one event is too few to judge');
+});
+
+test('rain tiers: judged on misses as well as false alarms, worded as rain; wind wording unchanged', () => {
+  assert.deepEqual(tierFor({ hits: 1, misses: 7, falseAlarms: 0, pairs: 50 }, 'rain'), { tier: 'demoted', reason: 'missed 7 of 8 observed heavy-rain events' });
+  assert.deepEqual(tierFor({ hits: 2, misses: 0, falseAlarms: 8, pairs: 50 }, 'rain'), { tier: 'demoted', reason: '8 of its 10 heavy-rain alarms did not come true' });
+  assert.equal(tierFor({ hits: 0, misses: 0, falseAlarms: 0, pairs: 50 }, 'rain').reason, 'no heavy rain measured yet (50 six-hour totals compared)');
+  assert.equal(tierFor({ hits: 1, misses: 7, falseAlarms: 0, pairs: 50 }).reason, 'missed 7 of 8 observed wind events');
+});
+
+test('scores count each measured event once per model, however many runs covered it', () => {
+  const db = openMemoryDb();
+  const t0 = Date.UTC(2026, 11, 9, 0) / 1000;
+  const H = 3600;
+  db.prepare(`INSERT INTO stations (source, station, name, lat, lon) VALUES ('metar', 'VRMM', 'Velana', 4.19, 73.53), ('mms', 'g1', 'Gauge', 4.2, 73.5)`).run();
+  const obs = db.prepare(`INSERT INTO observations (source, station, obs_time, variable, value, fetched_at) VALUES (?, ?, ?, ?, ?, ?)`);
+  // One report of 50 km/h at +60 h (as at Malé on 11 Dec), and one 6-h downpour of 120 mm ending at +65 h.
+  for (let h = 0; h < 96; h++) {
+    obs.run('metar', 'VRMM', t0 + h * H, 'wind', h === 60 ? 50 : 20, t0);
+    obs.run('mms', 'g1', t0 + h * H, 'rain_1h', h >= 60 && h <= 65 ? 20 : 0, t0);
+  }
+  // Nine 6-hourly ICON runs, each covering both at 24–72 h ahead, all calm and dry.
+  const ins = db.prepare(`INSERT INTO forecast_series (run_id, location_id, variable, start_time, step_s, data) VALUES (?, ?, ?, ?, 3600, ?)`);
+  for (let k = 0; k < 9; k++) {
+    const rt = t0 + k * 6 * H - 12 * H;
+    const id = Number(db.prepare(`INSERT INTO runs (source, model, run_time, fetched_at, complete) VALUES ('open-meteo', 'icon_global', ?, ?, 1)`).run(rt, rt).lastInsertRowid);
+    ins.run(id, 'station:metar:VRMM', 'wind', rt, pack(new Float32Array(100).fill(20)));
+    ins.run(id, 'station:mms:g1', 'rain', rt, pack(new Float32Array(100).fill(0)));
+  }
+  const icon = scoreModels(db, t0 + 96 * H).find((s) => s.model === 'icon_global');
+  assert.ok(icon);
+  assert.deepEqual({ hits: icon.hits, misses: icon.misses, falseAlarms: icon.falseAlarms }, { hits: 0, misses: 1, falseAlarms: 0 }, 'wind');
+  assert.deepEqual({ hits: icon.rain.hits, misses: icon.rain.misses, falseAlarms: icon.rain.falseAlarms }, { hits: 0, misses: 1, falseAlarms: 0 }, 'rain');
+  assert.equal(icon.tier.tier, 'unproven', 'one event is too few to judge');
 });

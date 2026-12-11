@@ -2,8 +2,10 @@ import { stormsForMap } from '../src/api.ts';
 import { nowS } from '../src/time.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { openMemoryDb } from '../src/db.ts';
-import { stormViews } from '../src/calc/island.ts';
+import { kvSet, openMemoryDb } from '../src/db.ts';
+import { islandView, stormViews } from '../src/calc/island.ts';
+import { loadIslands } from '../src/islands.ts';
+import { pack } from '../src/series.ts';
 import { bearingDeg, compass16, distanceKm } from '../src/geo.ts';
 
 test('storm "now" direction is the bearing to the current centre, not to closest approach', () => {
@@ -224,4 +226,33 @@ test('IMD stages are the ones its bulletins state, not worked out from the midpo
   assert.equal(became?.t, t0, 'Severe Cyclonic Storm from bulletin No. 17, not No. 16');
   const [m] = stormsForMap(db, t0);
   assert.equal(m?.stages.find((g) => g.code === 'SCS')?.from, t0);
+});
+
+test('rain level: a model counts on its rain record, and on its wind record until it has one', () => {
+  const db = openMemoryDb();
+  loadIslands(db);
+  const t0 = Date.UTC(2026, 11, 10, 0) / 1000;
+  const loc = islandView(db, 'male', t0)?.island.location_id;
+  assert.ok(loc);
+  const tier = (t: string) => ({ tier: t, reason: '' });
+  const score = (model: string, wind: string, rain: string) => ({ model, tier: tier(wind), rain: { tier: tier(rain) } });
+  kvSet(db, 'model_scores', JSON.stringify({ at: t0, scores: [
+    score('icon_global', 'demoted', 'trusted'), // counts: good on rain
+    score('ecmwf_ifs025', 'unproven', 'demoted'), // left out: bad on rain
+    score('gfs_global', 'demoted', 'unproven'), // left out: no rain record, bad on wind
+    score('jma_gsm', 'unproven', 'unproven'), // counts
+  ] }));
+  // ICON and GFS forecast 132 mm in 6 h (level 3), the others stay dry; wind is light throughout.
+  // Counting by wind record alone would take ECMWF and JMA (both dry) and give no rain level.
+  for (const [model, mm] of [['icon_global', 22], ['ecmwf_ifs025', 0], ['gfs_global', 22], ['jma_gsm', 0]] as const) {
+    const run = Number(db.prepare(`INSERT INTO runs (source, model, run_time, fetched_at, complete) VALUES ('open-meteo', ?, ?, ?, 1)`).run(model, t0 - 6 * 3600, t0).lastInsertRowid);
+    const ins = db.prepare(`INSERT INTO forecast_series (run_id, location_id, variable, start_time, step_s, data) VALUES (?, ?, ?, ?, 3600, ?)`);
+    ins.run(run, loc, 'rain', t0 - 6 * 3600, pack(new Float32Array(48).fill(mm)));
+    ins.run(run, loc, 'wind', t0 - 6 * 3600, pack(new Float32Array(48).fill(10)));
+  }
+  const v = islandView(db, 'male', t0);
+  assert.ok(v);
+  assert.equal(v.impact.maxLevel, 3);
+  // ICON and JMA count; one of the two (ICON) reaches level 3, which is 1 in 3 or more.
+  assert.deepEqual(v.impact.reason?.rainModels, { n: 1, of: 2 });
 });

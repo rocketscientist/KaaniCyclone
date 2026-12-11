@@ -657,11 +657,25 @@ export class Chart {
   }
 
   scoresPanel() {
-    const sc = (this.o.scores ?? []).filter((x) => x.pairs > 0 || x.hits + x.misses > 0);
-    this.title('Which forecasts are right most often', 'wind only');
+    const sc = this.o.scores ?? [];
+    this.title('Which forecasts are right most often', 'wind and heavy rain');
     this.note('Wind 50 km/h or more, forecast 1–3 days ahead, against airport measurements. Bar: share of real events it forecast; whisker: 95% range; FA: share of its warnings that did not happen.', 'ink3', 9);
+    this.hitBars(
+      sc.filter((x) => x.pairs > 0 || x.hits + x.misses > 0).map((m) => ({ ...m, why: `${m.label} is left out of the blend: ${m.tier.reason}.` })),
+      'No wind of 50 km/h or more has been measured yet, so no forecast can be scored. Every model is unproven and stays in the blend.',
+    );
+    this.note('Heavy rain (MMS level 1: 50 mm in 1 h or 80 mm in 6 h), forecast 6–72 h ahead, against MMS rain gauges, within 3 h. Until a model has 8 such events, its wind record decides whether it counts for the rain level.', 'ink3', 9);
+    this.hitBars(
+      sc.flatMap((m) => (m.rain && (m.rain.pairs6h > 0 || m.rain.hits + m.rain.misses > 0) ? [{ ...m.rain, label: m.label, why: `${m.label} is left out of the rain level: ${m.rain.tier.reason}.` }] : [])),
+      'No heavy rain has been measured at an MMS gauge yet, so no rain forecast can be scored.',
+    );
+  }
+
+  /** One bar per model: share of real events it forecast, its 95% range and false-alarm share. */
+  hitBars(sc: { label: string; hits: number; misses: number; hitRate: number | null; hitRateCi: [number, number] | null; falseAlarmRatio: number | null; tier: Score['tier']; why: string }[], none: string) {
     if (!sc.length || sc.every((x) => x.hits + x.misses === 0)) {
-      this.note('No wind of 50 km/h or more has been measured yet, so no forecast can be scored. Every model is unproven and stays in the blend.', 'ink2', 9.5);
+      this.note(none, 'ink2', 9.5);
+      this.y += 8;
       return;
     }
     const labW = this.W < 600 ? 120 : 200;
@@ -687,7 +701,7 @@ export class Chart {
     });
     this.y += 6 + rows.length * 19 + 4;
     const left = rows.filter((m) => m.tier.tier === 'demoted');
-    if (left.length) this.note(left.map((m) => `${m.label} is left out of the blend: ${m.tier.reason}.`).join(' '), 'ink3', 9);
+    if (left.length) this.note(left.map((m) => m.why).join(' '), 'ink3', 9);
     this.y += 8;
   }
 

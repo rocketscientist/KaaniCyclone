@@ -344,6 +344,18 @@ export interface Score {
   hitRateCi: [number, number] | null;
   falseAlarmRatio: number | null;
   tier: Tier;
+  /** Absent in scores stored before rain was scored. */
+  rain?: {
+    pairs6h: number;
+    mae6hMm: number | null;
+    bias6hMm: number | null;
+    hits: number;
+    misses: number;
+    hitRate: number | null;
+    hitRateCi: [number, number] | null;
+    falseAlarmRatio: number | null;
+    tier: Tier;
+  };
 }
 
 // ------------------------------------------------------------------ shared vocabulary

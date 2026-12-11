@@ -145,3 +145,28 @@ test('MMS rain: each atoll asks for its nearest station; hourly rain and officia
     ],
   );
 });
+
+test('MMS rain: the oldest hour in the 24-h feed is only partly inside it and never overwrites the full hour', async () => {
+  const db = openMemoryDb();
+  db.prepare(`INSERT INTO islands (id, name, atoll, lat, lon, source, location_id) VALUES ('fonadhoo', 'Fonadhoo', 'Laamu', 1.8333, 73.5026, 'test', 'cell:test')`).run();
+  const feed = (from: number, last: number) => {
+    const rainWind: Record<string, { wind: number; rain: number }> = {};
+    for (let t = from; t <= last; t += 3600_000) {
+      const d = new Date(t + 5 * 3600_000).toISOString();
+      rainWind[`${d.slice(0, 10)} ${d.slice(11, 13)}:00:00`] = { wind: 10, rain: t === Date.UTC(2026, 11, 10, 13) ? (last === t ? 33 : 1) : 0 };
+    }
+    return { station: { id: 'kadhdhoo-airport', name: 'Kadhdhoo Airport', latitude: 1.8592, longitude: 73.5219 }, rainWind };
+  };
+  // 10 Dec 18:00 MVT (13:00 UTC): 33 mm while it is the newest hour; a day later MMS lists it again as the
+  // oldest of 25 hours, holding only the rain from the last minutes of that hour (as on 11 Dec 2026).
+  const passes = [feed(Date.UTC(2026, 11, 9, 14), Date.UTC(2026, 11, 10, 13)), feed(Date.UTC(2026, 11, 10, 13), Date.UTC(2026, 11, 11, 13))];
+  const fetchMock = mock.method(globalThis, 'fetch', () => Promise.resolve(Response.json(passes.shift())));
+  try {
+    await syncMmsRain(db, 0);
+    await syncMmsRain(db, 0);
+  } finally {
+    fetchMock.mock.restore();
+  }
+  const v = db.prepare(`SELECT value FROM observations WHERE source = 'mms' AND station = 'kadhdhoo-airport' AND variable = 'rain_1h' AND obs_time = ?`).get(Date.UTC(2026, 11, 10, 13) / 1000) as { value: number };
+  assert.equal(v.value, 33);
+});

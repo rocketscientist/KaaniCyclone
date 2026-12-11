@@ -247,13 +247,15 @@ export async function syncMmsRain(db: DB, paceMs = 1000): Promise<number> {
             lat,
             lon,
           );
-          for (const [label, v] of Object.entries(d.rainWind ?? {})) {
+          const hours = Object.entries(d.rainWind ?? {}).flatMap(([label, v]) => {
             const m = /^(\d{4})-(\d\d)-(\d\d) (\d\d):00:00$/.exec(label);
             const rain = mm(v?.rain);
-            if (!m || rain === null) continue;
-            const t = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4])) / 1000 - MVT_OFFSET_S;
-            n += Number(obs.run(id, t, 'rain_1h', rain, now).changes);
-          }
+            return m && rain !== null ? [{ t: Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4])) / 1000 - MVT_OFFSET_S, rain }] : [];
+          });
+          // The feed covers the last 24 h from now, so its oldest hour holds only the minutes still inside
+          // that window. Stored, it overwrote the full hour a day later (Kadhdhoo, 10 Dec 18:00: 33 → 2.8 mm).
+          const newest = Math.max(...hours.map((h) => h.t));
+          for (const h of hours) if (h.t > newest - 24 * 3600) n += Number(obs.run(id, h.t, 'rain_1h', h.rain, now).changes);
         }
         if (!Number.isNaN(to))
           for (const s of d.accumulatedRainfall?.stations ?? []) {

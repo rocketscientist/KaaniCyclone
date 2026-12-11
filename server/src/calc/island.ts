@@ -11,7 +11,7 @@ import { hazardLevels, levelReason, rainLevels, rainAtHighTide, rainOutlook, pas
 import { cellKey, resortPlaces } from '../islands.ts';
 import { imdStageNow, imdStatedStages } from '../sources/imd.ts';
 import { activeAlerts, alertsAt, atollForAlerts, levelRank, type ParsedAlert } from '../sources/mms.ts';
-import { trustTiers, type Tier } from './scores.ts';
+import { rainTiers, trustTiers, type Tier } from './scores.ts';
 
 const H = 3600;
 const ATMOS = ['wind', 'gust', 'rain', 'mslp', 'cape'] as const;
@@ -355,6 +355,7 @@ export function islandView(db: DB, island: string | Island, now = nowS(), span?:
   const times =
     span === 'today' ? axis(now, now - 24 * H, days) : span === 'storm' && mainStorm ? axis(now, Math.max(mainStorm.formed, now - 7 * 86400), days) : axis(now);
   const tiers = trustTiers(db);
+  const rainTier = rainTiers(db);
   const cache = new Map<string, Series[]>();
   const latestRun = (db.prepare(`SELECT MAX(run_time) m FROM runs WHERE source = 'open-meteo' AND complete = 1`).get() as { m: number | null }).m ?? now;
   const fc = forecastAsOf(db, isl.location_id, times, now, tiers, cache);
@@ -372,12 +373,18 @@ export function islandView(db: DB, island: string | Island, now = nowS(), span?:
 
   // Rain is judged per model (see levels.ts), at the island's own location and the neighbouring grid
   // cells that are already fetched because islands sit in them; cells with no island are not fetched.
+  // A model's rain record decides whether it counts. Until it has one, its wind record does: in a
+  // replay of 9–10 Dec 2026 against MMS gauges that caught the heavy rain that counting every model missed.
+  const countsForRain = (f: ReturnType<typeof forecastAsOf>, m: string) => {
+    const t = rainTier.get(m)?.tier ?? 'unproven';
+    return t === 'unproven' ? f.included(m) : t !== 'demoted';
+  };
   const nearCells = [-1, 0, 1].flatMap((a) => [-1, 0, 1].map((b) => cellKey(isl.lat + a * config.cellDeg, isl.lon + b * config.cellDeg))).filter((id) => id !== isl.location_id);
   const nearIds = (db.prepare(`SELECT id FROM locations WHERE id IN (${nearCells.map(() => '?').join(',')})`).all(...nearCells) as { id: string }[]).map((r) => r.id);
   const nearRain = nearIds.map((id) => loadSeries(db, id, 'rain', { sinceRun: times[0] - 10 * 86400 }));
   const rainFor = (f: ReturnType<typeof forecastAsOf>, asOf: number, share?: number) => {
     const near = nearRain.map((sr) => latestPerModel(sr, times, asOf));
-    const models = [...f.per.rain.entries()].filter(([m]) => f.included(m)).map(([m, own]) => [own, ...near.map((n) => n.get(m)).filter((r): r is Float64Array => !!r)]);
+    const models = [...f.per.rain.entries()].filter(([m]) => countsForRain(f, m)).map(([m, own]) => [own, ...near.map((n) => n.get(m)).filter((r): r is Float64Array => !!r)]);
     return rainLevels(models, share);
   };
   const rainNow = rainFor(fc, now);
