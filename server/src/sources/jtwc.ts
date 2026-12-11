@@ -158,67 +158,84 @@ export function stormKey(code: string): string {
 export async function syncJtwc(db: DB): Promise<{ storms: string[]; newAdvisories: number }> {
   try {
     const rss = await fetchText(RSS, { maxBytes: 2 * 1024 * 1024 });
-    const codes = [...new Set([...rss.matchAll(PRODUCT)].map((m) => m[1]))];
+    // Numbers 90–99 are invest areas: JTWC posts a formation alert for them, in another layout, not a
+    // warning. Parsing one (Invest 92P, 10 Dec 2026) used to fail the whole pass and stop every storm.
+    const codes = [...new Set([...rss.matchAll(PRODUCT)].map((m) => m[1]))].filter((c) => Number(c.slice(2, 4)) < 90);
     let added = 0;
     const storms: string[] = [];
+    // One storm's bad file no longer stops the others, but JTWC still shows as failing, naming it.
+    const failed: string[] = [];
     for (const code of codes) {
-      const tcw = await fetchText(`https://www.metoc.navy.mil/jtwc/products/${code}.tcw`, { maxBytes: 512 * 1024 });
-      const p = parseTcw(code, tcw);
-      const t0 = p.points[0];
-      // Indian Ocean only (the SH products also cover the South Pacific).
-      if (t0.lon < 30 || t0.lon > 110) continue;
-      let warning = '';
       try {
-        warning = await fetchText(`https://www.metoc.navy.mil/jtwc/products/${code}web.txt`, { maxBytes: 512 * 1024 });
-      } catch {
-        /* gusts and pressure are optional */
-      }
-      const gusts = parseGusts(warning);
-      p.points.forEach((pt, i) => (pt.gustKt = gusts[i] ?? null));
-      const mslp = parsePressure(warning);
-      const id = stormKey(code);
-      storms.push(id);
-      const now = nowS();
-      tx(db, () => {
-        db.prepare(
-          `INSERT INTO storms (id, name, basin, first_seen, last_seen) VALUES (?, ?, ?, ?, ?)
-           ON CONFLICT(id) DO UPDATE SET last_seen = excluded.last_seen, name = COALESCE(excluded.name, storms.name)`,
-        ).run(id, p.name, code.startsWith('io') ? 'NIO' : 'SH', now, now);
-        const r = db
-          .prepare(
-            `INSERT OR IGNORE INTO advisories (agency, storm_id, number, base_time, issued_at, fetched_at, wind_avg_min, raw)
-             VALUES ('JTWC', ?, ?, ?, NULL, ?, 1, ?)`,
-          )
-          .run(id, p.number, p.baseTime, now, `${tcw}\n\n----- warning text -----\n${warning}`.slice(0, 200_000));
-        if (Number(r.changes) === 0) return;
-        added++;
-        const advId = Number(r.lastInsertRowid);
-        const ins = db.prepare(
-          `INSERT INTO advisory_points (advisory_id, tau, valid_time, lat, lon, vmax_kt, gust_kt, mslp_hpa, radii) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        );
-        for (const pt of p.points)
-          ins.run(advId, pt.tau, p.baseTime + pt.tau * 3600, pt.lat, pt.lon, pt.vmaxKt, pt.gustKt, pt.tau === 0 ? mslp : null, JSON.stringify(pt.radii));
-      });
-      const reasoned = db
-        .prepare(`SELECT 1 FROM advisories a JOIN advisory_reasoning r ON r.advisory_id = a.id WHERE a.agency = 'JTWC' AND a.storm_id = ? AND a.number = ?`)
-        .get(id, p.number);
-      if (!reasoned) {
-        // The reasoning can be posted after the warning; until it is, the next pass asks again. Its
-        // failures don't stop the warning, but show as their own source status.
-        try {
-          const stored = storeReasoning(db, id, await fetchText(`https://www.metoc.navy.mil/jtwc/products/${code}prog.txt`, { maxBytes: 512 * 1024 }));
-          added += stored;
-          markSource(db, 'jtwc-prog', stored > 0, { error: `${code}prog.txt is not for warning ${p.number} yet` });
-        } catch (e) {
-          if (!(e instanceof FetchError)) throw e;
-          markSource(db, 'jtwc-prog', false, { error: `${code}prog.txt: ${e.message}` });
-        }
+        added += await syncWarning(db, code, rss, storms);
+      } catch (e) {
+        failed.push(`${code}: ${(e as Error).message}`);
       }
     }
-    markSource(db, 'jtwc', true, { dataTime: Number(db.prepare(`SELECT MAX(base_time) m FROM advisories WHERE agency='JTWC'`).get()!.m) || undefined });
+    const dataTime = Number(db.prepare(`SELECT MAX(base_time) m FROM advisories WHERE agency='JTWC'`).get()!.m) || undefined;
+    markSource(db, 'jtwc', failed.length === 0, { dataTime, error: failed.join('; ') });
     return { storms, newAdvisories: added };
   } catch (e) {
     markSource(db, 'jtwc', false, { error: (e as Error).message });
     throw e;
   }
+}
+
+/** Store one storm's latest warning (and its reasoning, when the feed lists it). Returns rows stored. */
+async function syncWarning(db: DB, code: string, rss: string, storms: string[]): Promise<number> {
+  let added = 0;
+  const tcw = await fetchText(`https://www.metoc.navy.mil/jtwc/products/${code}.tcw`, { maxBytes: 512 * 1024 });
+  const p = parseTcw(code, tcw);
+  const t0 = p.points[0];
+  // Indian Ocean only (the SH products also cover the South Pacific).
+  if (t0.lon < 30 || t0.lon > 110) return 0;
+  let warning = '';
+  try {
+    warning = await fetchText(`https://www.metoc.navy.mil/jtwc/products/${code}web.txt`, { maxBytes: 512 * 1024 });
+  } catch {
+    /* gusts and pressure are optional */
+  }
+  const gusts = parseGusts(warning);
+  p.points.forEach((pt, i) => (pt.gustKt = gusts[i] ?? null));
+  const mslp = parsePressure(warning);
+  const id = stormKey(code);
+  storms.push(id);
+  const now = nowS();
+  tx(db, () => {
+    db.prepare(
+      `INSERT INTO storms (id, name, basin, first_seen, last_seen) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET last_seen = excluded.last_seen, name = COALESCE(excluded.name, storms.name)`,
+    ).run(id, p.name, code.startsWith('io') ? 'NIO' : 'SH', now, now);
+    const r = db
+      .prepare(
+        `INSERT OR IGNORE INTO advisories (agency, storm_id, number, base_time, issued_at, fetched_at, wind_avg_min, raw)
+         VALUES ('JTWC', ?, ?, ?, NULL, ?, 1, ?)`,
+      )
+      .run(id, p.number, p.baseTime, now, `${tcw}\n\n----- warning text -----\n${warning}`.slice(0, 200_000));
+    if (Number(r.changes) === 0) return;
+    added++;
+    const advId = Number(r.lastInsertRowid);
+    const ins = db.prepare(
+      `INSERT INTO advisory_points (advisory_id, tau, valid_time, lat, lon, vmax_kt, gust_kt, mslp_hpa, radii) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const pt of p.points)
+      ins.run(advId, pt.tau, p.baseTime + pt.tau * 3600, pt.lat, pt.lon, pt.vmaxKt, pt.gustKt, pt.tau === 0 ? mslp : null, JSON.stringify(pt.radii));
+  });
+  const reasoned = db
+    .prepare(`SELECT 1 FROM advisories a JOIN advisory_reasoning r ON r.advisory_id = a.id WHERE a.agency = 'JTWC' AND a.storm_id = ? AND a.number = ?`)
+    .get(id, p.number);
+  // The reasoning can be posted after the warning; until the feed lists it, the next pass looks again.
+  // None comes with a final warning, and JTWC's server answers 403 for a file that isn't there.
+  if (!reasoned && rss.includes(`/products/${code}prog.txt`)) {
+    // Its failures don't stop the warning, but show as their own source status.
+    try {
+      const stored = storeReasoning(db, id, await fetchText(`https://www.metoc.navy.mil/jtwc/products/${code}prog.txt`, { maxBytes: 512 * 1024 }));
+      added += stored;
+      markSource(db, 'jtwc-prog', stored > 0, { error: `${code}prog.txt is not for warning ${p.number} yet` });
+    } catch (e) {
+      if (!(e instanceof FetchError)) throw e;
+      markSource(db, 'jtwc-prog', false, { error: `${code}prog.txt: ${e.message}` });
+    }
+  }
+  return added;
 }

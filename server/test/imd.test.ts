@@ -2,7 +2,8 @@ import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { openMemoryDb } from '../src/db.ts';
 import { parseImdHeadline, parseImdTrack, syncImd } from '../src/sources/imd.ts';
-import { parseProg, storeReasoning } from '../src/sources/jtwc.ts';
+import { parseProg, storeReasoning, syncJtwc } from '../src/sources/jtwc.ts';
+import { readFileSync } from 'node:fs';
 import { stormsForMap } from '../src/api.ts';
 import { nowS } from '../src/time.ts';
 import { motion } from '../src/calc/storm.ts';
@@ -426,4 +427,63 @@ test('/api/storms: an IMD track page older than JTWC\'s latest warning does not 
   assert.deepEqual(s.motionNow, { kmh: 13, bearingDeg: 245, from: utc(9, 6), to: utc(9, 12), source: 'JTWC' });
   assert.equal(s.stageNow?.category, 'SCS');
   assert.equal(s.stageNow?.name, 'Severe Cyclonic Storm');
+});
+
+const jtwcFixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
+
+test('JTWC sync, feed of 11 Dec 2026: a formation alert is skipped, not fatal, and a reasoning the feed does not list is not asked for', async () => {
+  const db = openMemoryDb();
+  const files: Record<string, string> = {
+    'jtwc.rss': jtwcFixture('jtwc-rss-2026-12-11.xml'),
+    'io0626.tcw': jtwcFixture('jtwc-io0626-final.tcw'),
+    'io0626web.txt': jtwcFixture('jtwc-io0626web-final.txt'),
+    'sh0527.tcw': jtwcFixture('jtwc-sh0527.tcw'),
+    'sh0527web.txt': jtwcFixture('jtwc-sh0527web.txt'),
+    'sh0527prog.txt': jtwcFixture('jtwc-sh0527prog.txt'),
+    // Invest 92P, South Pacific: a Tropical Cyclone Formation Alert, not a warning, in its own layout.
+    'sh9227.tcw': jtwcFixture('jtwc-sh9227-formation-alert.tcw'),
+  };
+  const asked: string[] = [];
+  const fetchMock = mock.method(globalThis, 'fetch', (input: URL) => {
+    const file = new URL(input).pathname.split('/').pop()!;
+    asked.push(file);
+    // JTWC's server answers 403 for a file that does not exist, as for io0626prog.txt after the final warning.
+    return Promise.resolve(file in files ? new Response(files[file]) : new Response('<Error><Code>AccessDenied</Code></Error>', { status: 403 }));
+  });
+  try {
+    const r = await syncJtwc(db);
+    assert.deepEqual(r.storms.sort(), ['IO062026', 'SH052027']);
+  } finally {
+    fetchMock.mock.restore();
+  }
+  const adv = db.prepare(`SELECT storm_id, number FROM advisories WHERE agency = 'JTWC' ORDER BY storm_id`).all().map((x) => ({ ...x }));
+  assert.deepEqual(adv, [
+    { storm_id: 'IO062026', number: '013' },
+    { storm_id: 'SH052027', number: '023' },
+  ]);
+  assert.ok(!asked.includes('io0626prog.txt'), 'no reasoning is posted for a final warning, and the feed does not list one');
+  const status = new Map((db.prepare(`SELECT source, last_error FROM source_status`).all() as { source: string; last_error: string | null }[]).map((s) => [s.source, s.last_error]));
+  assert.equal(status.get('jtwc'), null);
+  assert.ok(!(status.get('jtwc-prog') ?? '').includes('403'), 'a missing reasoning is not a failure');
+});
+
+test('JTWC sync: one storm whose file fails is reported, and the other storms are still stored', async () => {
+  const db = openMemoryDb();
+  const files: Record<string, string> = {
+    'jtwc.rss': jtwcFixture('jtwc-rss-2026-12-11.xml'),
+    'io0626.tcw': 'not a warning',
+    'sh0527.tcw': jtwcFixture('jtwc-sh0527.tcw'),
+  };
+  const fetchMock = mock.method(globalThis, 'fetch', (input: URL) => {
+    const file = new URL(input).pathname.split('/').pop()!;
+    return Promise.resolve(file in files ? new Response(files[file]) : new Response('', { status: 403 }));
+  });
+  try {
+    assert.deepEqual((await syncJtwc(db)).storms, ['SH052027']);
+  } finally {
+    fetchMock.mock.restore();
+  }
+  const s = db.prepare(`SELECT last_ok_at, last_error FROM source_status WHERE source = 'jtwc'`).get() as { last_ok_at: number | null; last_error: string };
+  assert.equal(s.last_ok_at, null, 'not shown as fresh while a storm fails');
+  assert.match(s.last_error, /^io0626: no header line/);
 });
